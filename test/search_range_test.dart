@@ -181,4 +181,38 @@ void main() {
       );
     });
   });
+
+  group('neighborhood size and goal rules (shared by every screen)', () {
+    test('choices: none for 1-5 homes, 5/all for 6-9, 5/10 for 10', () {
+      for (final n in [1, 2, 5]) {
+        expect(SearchRange.homeChoices(n), isEmpty, reason: '$n');
+      }
+      for (final n in [6, 7, 9, 10]) {
+        expect(SearchRange.homeChoices(n), [5, 10], reason: '$n');
+      }
+      expect(SearchRange.homeChoices(0), [5, 10], reason: 'not known yet');
+      expect(SearchRange.homeChoiceLabel(10, 7), 'All');
+      expect(SearchRange.homeChoiceCaption(10, 7), '7 homes');
+      expect(SearchRange.homeChoiceLabel(10, 10), '10');
+      expect(SearchRange.homeChoiceLabel(5, 7), '5');
+    });
+
+    test('effective homes: "all" (10) follows the neighborhood, max 10', () {
+      expect(SearchRange.effectiveHomes(10, 3), 3);
+      expect(SearchRange.effectiveHomes(10, 7), 7);
+      expect(SearchRange.effectiveHomes(10, 10), 10);
+      expect(SearchRange.effectiveHomes(5, 3), 3);
+      expect(SearchRange.effectiveHomes(5, 7), 5);
+      expect(SearchRange.effectiveHomes(50, 12), 10, reason: 'older value');
+      expect(SearchRange.effectiveHomes(10, 0), 10, reason: 'not known yet');
+    });
+
+    test('effective goal: 1 or 2, never more than the homes', () {
+      expect(SearchRange.effectiveGoal(2, 1), 1);
+      expect(SearchRange.effectiveGoal(2, 2), 2);
+      expect(SearchRange.effectiveGoal(1, 10), 1);
+      expect(SearchRange.effectiveGoal(5, 10), 2, reason: 'older value');
+      expect(SearchRange.effectiveGoal(2, 0), 2, reason: 'not known yet');
+    });
+  });
 }

@@ -159,6 +159,11 @@ class HouseholdStore extends GetxService {
   /// The default number of households from Settings.
   final defaultHomes = 0.obs;
 
+  /// Homes that exist around the saved home (at most
+  /// [SearchRange.maxNeighbors]; 0 while not known). Settings offers its
+  /// "Homes in my neighborhood" choices from it ([SearchRange.homeChoices]).
+  final availableHomes = 0.obs;
+
   /// True while a Home filter overrides the default number.
   final isRadiusFiltered = false.obs;
 
@@ -399,6 +404,19 @@ class HouseholdStore extends GetxService {
         if (members.length >= _savedRadius) break;
         if (have.add(r.id)) members.add(r);
       }
+    } else if (current.members.length < _savedRadius &&
+        current.members.every((m) => _homeIds.contains(m.id)) &&
+        _homeRecords.length > current.members.length) {
+      // The neighborhood grew: every home of the round is still there and
+      // new ones were found. They join this round up to the Settings count
+      // ("all" = the maximum); nothing is removed. A neighborhood that
+      // CHANGED (other homes) keeps the round's recorded homes.
+      members = [...current.members];
+      final have = {for (final m in members) m.id};
+      for (final r in _homeRecords) {
+        if (members.length >= _savedRadius) break;
+        if (have.add(r.id)) members.add(r);
+      }
     } else if (current.target != null && current.target != _savedRadius) {
       // A new Settings count: keep the round's homes, then add the
       // nearest others up to the new count.
@@ -621,6 +639,7 @@ class HouseholdStore extends GetxService {
     _toldOutsideNeighborhood = false;
     activeRadius.value = 0;
     defaultHomes.value = 0;
+    availableHomes.value = 0;
     isRadiusFiltered.value = false;
     foundInRange.value = 0;
     _latitude = null;
@@ -1107,6 +1126,10 @@ class HouseholdStore extends GetxService {
   }
 
   void _rebuild() {
+    availableHomes.value = math.min(
+      _homeRecords.length,
+      SearchRange.maxNeighbors,
+    );
     final area = _fromRecords(_records);
     foundInRange.value = area.length;
     // Nearest first, so the count keeps the closest homes.

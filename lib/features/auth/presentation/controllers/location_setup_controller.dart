@@ -261,6 +261,8 @@ class LocationSetupController extends GetxController {
     switch (r.status) {
       case 'homes':
         spotHomes.value = r.homes;
+        // 1 neighbor: 1 a day (the same rule as Settings).
+        dailyGoal.value = SearchRange.effectiveGoal(dailyGoal.value, r.homes);
         _checked = _onServerPoint(r, l);
         spotStatus.value = SpotStatus.ok;
         step.value = 1;
@@ -326,7 +328,14 @@ class LocationSetupController extends GetxController {
             'try again.';
   }
 
-  void setDailyGoal(int goal) => dailyGoal.value = goal;
+  /// A goal above the neighbors found (2 a day with 1 neighbor) is off.
+  bool goalAvailable(int goal) =>
+      spotHomes.value <= 0 || goal <= spotHomes.value;
+
+  void setDailyGoal(int goal) {
+    if (!dailyGoals.contains(goal) || !goalAvailable(goal)) return;
+    dailyGoal.value = goal;
+  }
 
   void back() {
     if (step.value > 0) step.value--;
@@ -358,6 +367,8 @@ class LocationSetupController extends GetxController {
         latitude: location.latitude,
         longitude: location.longitude,
         searchRadiusKm: SearchRange.defaultKm,
+        // "All available homes" (up to 10); changeable in Settings.
+        radiusHomes: SearchRange.defaultHomes,
         dailyPrayerTarget: dailyGoal.value,
       );
 
@@ -369,6 +380,7 @@ class LocationSetupController extends GetxController {
             latitude: location.latitude,
             longitude: location.longitude,
             searchRadiusKm: SearchRange.defaultKm,
+            radiusHomes: SearchRange.defaultHomes,
             dailyPrayerTarget: dailyGoal.value,
           ),
         );

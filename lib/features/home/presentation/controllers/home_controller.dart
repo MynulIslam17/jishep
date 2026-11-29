@@ -84,9 +84,13 @@ class HomeController extends GetxController {
     homeLongitude.value = user?.longitude;
     firstName.value = firstNameOf(user?.fullName ?? '');
     neighborhood.assignAll(_homeService.neighborhood);
+    // The same daily goal as Settings and the prayer limit.
     plan.value = PrayerListService.buildPlan(
       _homeService.neighborhood,
-      user?.dailyPrayerTarget ?? SearchRange.defaultGoal,
+      SearchRange.effectiveGoal(
+        user?.dailyPrayerTarget,
+        _homeService.neighborhood.length,
+      ),
     );
   }
 

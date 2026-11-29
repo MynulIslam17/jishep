@@ -19,7 +19,7 @@ void main() {
     required int initialRadius,
     required double initialRangeKm,
     required void Function(int, int, double) onSave,
-    int neighborhoodHomes = 0,
+    int availableHomes = 0,
   }) async {
     tester.view.physicalSize = const Size(400, 1400);
     tester.view.devicePixelRatio = 1;
@@ -33,7 +33,7 @@ void main() {
               initialTarget: initialTarget,
               initialRadius: initialRadius,
               initialRangeKm: initialRangeKm,
-              neighborhoodHomes: neighborhoodHomes,
+              availableHomes: availableHomes,
               onSavePreferences: onSave,
             ),
           ),
@@ -42,34 +42,94 @@ void main() {
     );
   }
 
-  testWidgets(
-    'a neighborhood with only 2 homes: the round note and goal use the real 2, '
-    'the setting is kept',
-    (tester) async {
+  group('Homes in my neighborhood: choices follow the homes there are', () {
+    setUp(() => FeatureFlags.useCellHouseholds = true);
+
+    testWidgets('1-5 homes: no 5/10 choice, all homes used, setting kept', (
+      tester,
+    ) async {
       (int, int, double)? saved;
       await pumpInline(
         tester,
         initialTarget: 2,
         initialRadius: 10,
         initialRangeKm: 5,
-        neighborhoodHomes: 2,
+        availableHomes: 2,
         onSave: (target, homes, km) => saved = (target, homes, km),
       );
-      expect(find.text('Up to 10 homes within 150 m'), findsOneWidget);
-      expect(find.byKey(const ValueKey('real-homes-note')), findsOneWidget);
+      expect(find.byKey(const ValueKey('homes-5')), findsNothing);
+      expect(find.byKey(const ValueKey('homes-10')), findsNothing);
       expect(
-        find.text('Your neighborhood has 2 homes right now.'),
+        find.text('Your neighborhood: all 2 homes within 150 m'),
         findsOneWidget,
       );
       await tester.tap(find.byKey(const ValueKey('goal-1')));
       await tester.pump();
       expect(find.textContaining('all 2 neighbors'), findsOneWidget);
-      expect(find.textContaining('all 10 neighbors'), findsNothing);
       await tester.tap(find.text('Save Preferences'));
       await tester.pump();
-      expect(saved, (1, 10, 5.0));
-    },
-  );
+      expect(saved, (1, 10, 5.0), reason: 'the saved count is not changed');
+    });
+
+    testWidgets('1 home: "2 a day" is off', (tester) async {
+      await pumpInline(
+        tester,
+        initialTarget: 2,
+        initialRadius: 10,
+        initialRangeKm: 5,
+        availableHomes: 1,
+        onSave: (_, _, _) {},
+      );
+      expect(
+        find.text('Your neighborhood: 1 home within 150 m'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('goal-2')));
+      await tester.pump();
+      expect(
+        find.textContaining('all 1 neighbor in about 1 day'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('7 homes: "5 homes" or "All 7 homes"', (tester) async {
+      (int, int, double)? saved;
+      await pumpInline(
+        tester,
+        initialTarget: 1,
+        initialRadius: 10,
+        initialRangeKm: 5,
+        availableHomes: 7,
+        onSave: (target, homes, km) => saved = (target, homes, km),
+      );
+      expect(find.byKey(const ValueKey('homes-5')), findsOneWidget);
+      expect(find.byKey(const ValueKey('homes-10')), findsOneWidget);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('7 homes'), findsOneWidget);
+      expect(find.text('7 homes within 150 m'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('homes-5')));
+      await tester.pump();
+      expect(find.text('5 homes within 150 m'), findsOneWidget);
+      await tester.tap(find.text('Save Preferences'));
+      await tester.pump();
+      expect(saved, (1, 5, 5.0));
+    });
+
+    testWidgets('10 homes: "5" or "10"', (tester) async {
+      await pumpInline(
+        tester,
+        initialTarget: 2,
+        initialRadius: 10,
+        initialRangeKm: 5,
+        availableHomes: 10,
+        onSave: (_, _, _) {},
+      );
+      expect(find.text('All'), findsNothing);
+      expect(find.text('10'), findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      expect(find.text('10 homes within 150 m'), findsOneWidget);
+    });
+  });
 
   testWidgets('saves the daily target, number of households and the range', (
     tester,

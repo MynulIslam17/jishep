@@ -69,6 +69,44 @@ abstract final class SearchRange {
   static const List<double> distanceOptionsKm = [0.5, 1, 2, 5, 10, 20];
   static const double defaultKm = 5;
 
+  /// "Homes in my neighborhood" choices for the [available] homes around
+  /// the saved home (at most [maxNeighbors]). The saved setting is 5 or
+  /// [maxNeighbors]; [maxNeighbors] means "all available homes", so it
+  /// follows the neighborhood when it grows or shrinks.
+  ///  * 0 (not known yet): 5 or 10.
+  ///  * 1–5 homes: no choice, every home is used.
+  ///  * 6–9 homes: 5 or all of them.
+  ///  * 10 homes: 5 or 10.
+  static List<int> homeChoices(int available) =>
+      available <= 0 || available > options.first ? options : const [];
+
+  /// Chip text for [option] with [available] homes: "5" / "All" (6–9).
+  static String homeChoiceLabel(int option, int available) =>
+      option >= maxNeighbors && available > 0 && available < maxNeighbors
+      ? 'All'
+      : '$option';
+
+  /// Chip caption for [option]: "homes", or "7 homes" under "All".
+  static String homeChoiceCaption(int option, int available) =>
+      option >= maxNeighbors && available > 0 && available < maxNeighbors
+      ? '$available homes'
+      : 'homes';
+
+  /// Homes really in the neighborhood (and in a round) for a saved
+  /// [setting] when [available] homes exist (0 = not known yet).
+  static int effectiveHomes(int? setting, int available) {
+    final wanted = normalize(setting);
+    if (available <= 0) return wanted;
+    return math.min(wanted, math.min(available, maxNeighbors));
+  }
+
+  /// The daily goal actually used: the saved goal (1..limit), never more
+  /// than the homes there are (1 home -> 1 a day).
+  static int effectiveGoal(int? goal, int homes) {
+    final g = normalizeGoal(goal);
+    return homes > 0 && g > homes ? homes : g;
+  }
+
   /// Snaps any stored count (missing, old or out of range) to an option.
   static int normalize(int? homes) {
     if (homes == null || homes <= 0) return defaultHomes;

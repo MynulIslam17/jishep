@@ -33,8 +33,19 @@ class ProfileController extends GetxController {
   /// Lifetime prayers over every round, for "My impact".
   final prayersOffered = 0.obs;
 
-  /// Homes in "my neighborhood" right now (0 while loading).
-  final neighborhoodHomes = 0.obs;
+  /// Homes that exist around the saved home (at most 10; 0 while not
+  /// known): the "Homes in my neighborhood" choices follow it.
+  final availableHomes = 0.obs;
+
+  /// The daily goal really used (never more than the homes there are).
+  int get dailyGoal => SearchRange.effectiveGoal(
+    user.value?.dailyPrayerTarget,
+    neighborhoodHomes,
+  );
+
+  /// Homes really in the neighborhood with the saved setting.
+  int get neighborhoodHomes =>
+      SearchRange.effectiveHomes(user.value?.radiusHomes, availableHomes.value);
 
   final List<Worker> _workers = [];
 
@@ -47,12 +58,9 @@ class ProfileController extends GetxController {
       ever(_service.homesPrayed, (_) => loadProfile()),
       ever(_service.visitsMade, (_) => loadProfile()),
       ever(_service.prayersOffered, (_) => loadProfile()),
-      ever(
-        _service.neighborhood,
-        (List<Object?> homes) => neighborhoodHomes.value = homes.length,
-      ),
+      ever(_service.availableHomes, (int n) => availableHomes.value = n),
     ]);
-    neighborhoodHomes.value = _service.neighborhood.length;
+    availableHomes.value = _service.availableHomes.value;
   }
 
   /// Combines the live Firestore profile with the household stats.

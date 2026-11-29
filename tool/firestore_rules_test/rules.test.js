@@ -98,7 +98,7 @@ test('profile: owner reads, creates (transaction) and updates own profile', asyn
       tx.set(ref, {
         fullName: 'Carol', email: 'carol@example.com', phone: null,
         avatarUrl: null, avatarBase64: null, address: '', churchAffiliation: '',
-        dailyPrayerTarget: 5, prayerCycleTarget: 50, radiusHomes: 10,
+        dailyPrayerTarget: 2, prayerCycleTarget: 50, radiusHomes: 10,
         searchRadiusKm: 5, latitude: null, longitude: null,
         createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
       });
@@ -217,9 +217,41 @@ test('profile: unknown fields, bad types and out-of-range values are rejected', 
   await assertFails(updateDoc(me, { latitude: 123 }));
   await assertFails(updateDoc(me, { fullName: 'x'.repeat(101) }));
   await assertSucceeds(updateDoc(me, {
-    dailyPrayerTarget: 15, radiusHomes: 20, searchRadiusKm: 5,
+    dailyPrayerTarget: 2, radiusHomes: 10, searchRadiusKm: 5,
     prayerCycleStartedAt: new Date(), updatedAt: serverTimestamp(),
   }));
+});
+
+test('prayer preferences: the app\'s values (1 or 2 a day; 5 or 10 homes) save', async () => {
+  const me = doc(alice(), 'users/alice');
+  await assertSucceeds(updateDoc(me, { dailyPrayerTarget: 1, radiusHomes: 5 }));
+  await assertSucceeds(updateDoc(me, { dailyPrayerTarget: 2, radiusHomes: 10 }));
+  await assertFails(updateDoc(me, { dailyPrayerTarget: 0 }));
+  await assertFails(updateDoc(me, { radiusHomes: 0 }));
+});
+
+test('daily prayer limit: a daily goal of 1 allows 1 new prayer a day (server)', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), 'users/alice'), { dailyPrayerTarget: 1 });
+  });
+  await assertSucceeds(pray(alice(), 'alice', 'h1'));
+  await assertFails(pray(alice(), 'alice', 'h2'));
+  // Undo stays allowed and frees the place.
+  await assertSucceeds(unpray(alice(), 'alice', 'h1'));
+  await assertSucceeds(pray(alice(), 'alice', 'h2'));
+  // Goal back to 2 (Settings): a second prayer today is accepted.
+  await assertSucceeds(updateDoc(doc(alice(), 'users/alice'), { dailyPrayerTarget: 2 }));
+  await assertSucceeds(pray(alice(), 'alice', 'h3'));
+  await assertFails(pray(alice(), 'alice', 'h4'));
+});
+
+test('daily prayer limit: an older saved goal (5) still means at most 2', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await updateDoc(doc(ctx.firestore(), 'users/alice'), { dailyPrayerTarget: 5 });
+  });
+  await assertSucceeds(pray(alice(), 'alice', 'h1'));
+  await assertSucceeds(pray(alice(), 'alice', 'h2'));
+  await assertFails(pray(alice(), 'alice', 'h3'));
 });
 
 test('profile: email must be the account email; phone must be the verified one', async () => {

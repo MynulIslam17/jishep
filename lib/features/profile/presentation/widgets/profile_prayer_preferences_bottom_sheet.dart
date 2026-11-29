@@ -14,9 +14,10 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
 
   final double initialRangeKm;
 
-  /// Homes in "my neighborhood" right now (0 = unknown). The daily goal and
-  /// the round length follow the real number, not only the setting.
-  final int neighborhoodHomes;
+  /// Homes that exist around the saved home (at most 10; 0 = not known).
+  /// The "Homes in my neighborhood" choices, the daily goal and the round
+  /// length follow it ([SearchRange.homeChoices]).
+  final int availableHomes;
 
   /// Called with (daily target, default number of households, range in km).
   final void Function(int target, int radiusHomes, double rangeKm)
@@ -31,7 +32,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
     required this.onSavePreferences,
     this.initialRadius = SearchRange.defaultHomes,
     this.initialRangeKm = SearchRange.defaultKm,
-    this.neighborhoodHomes = 0,
+    this.availableHomes = 0,
     this.scrollController,
     super.key,
   });
@@ -43,7 +44,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
     onSavePreferences,
     double initialRangeKm = SearchRange.defaultKm,
     int initialRadius = SearchRange.defaultHomes,
-    int neighborhoodHomes = 0,
+    int availableHomes = 0,
   }) {
     showModalBottomSheet<void>(
       context: context,
@@ -61,7 +62,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
           initialTarget: initialTarget,
           initialRadius: initialRadius,
           initialRangeKm: initialRangeKm,
-          neighborhoodHomes: neighborhoodHomes,
+          availableHomes: availableHomes,
           onSavePreferences: onSavePreferences,
           scrollController: scrollController,
         ),
@@ -92,10 +93,8 @@ class _ProfilePrayerPreferencesBottomSheetState
 
   /// Homes a round really has with [setting]: the setting, or fewer when
   /// fewer exist around the home.
-  int _homesFor(int setting) {
-    final real = widget.neighborhoodHomes;
-    return real > 0 && real < setting ? real : setting;
-  }
+  int _homesFor(int setting) =>
+      SearchRange.effectiveHomes(setting, widget.availableHomes);
 
   /// True after the goal was lowered to fit a smaller neighborhood.
   late final _goalLoweredRx =
@@ -146,6 +145,8 @@ class _ProfilePrayerPreferencesBottomSheetState
                 final goal = selectedTargetRx.value;
                 final setting = selectedRadiusRx.value;
                 final homes = _homesFor(setting);
+                final available = widget.availableHomes;
+                final choices = SearchRange.homeChoices(available);
                 final km = selectedKmRx.value;
                 final tooBig = {
                   for (final t in targets)
@@ -238,49 +239,60 @@ class _ProfilePrayerPreferencesBottomSheetState
                           ? 'Your neighborhood is this many homes nearest your '
                                 'home, within the search range. Home, '
                                 'Neighborhood and your prayer rounds all use it.'
-                          : 'Your neighborhood is this many homes nearest your '
-                                'home, all within '
-                                '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}. '
+                          : choices.isEmpty
+                          ? 'The homes with a recorded owner near your home. '
+                                'Home, Neighborhood and your prayer rounds all '
+                                'use them.'
+                          : 'Pray for the 5 nearest homes, or for all of them. '
                                 'Home, Neighborhood and your prayer rounds all '
                                 'use it.',
                     ),
                     SizedBox(height: 8.h),
-                    Text(
-                      'Up to $setting homes within '
-                      '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
-                      style: _valueStyle,
-                    ),
-                    if (homes < setting) ...[
-                      SizedBox(height: 4.h),
+                    if (choices.isEmpty)
+                      // 1-5 homes: no choice, every home is used.
                       Text(
                         homes == 1
-                            ? 'Your neighborhood has 1 home right now.'
-                            : 'Your neighborhood has $homes homes right now.',
-                        key: const ValueKey('real-homes-note'),
-                        style: AppTypography.body(
-                          color: AppColors.textMuted,
-                          fontSize: 12.sp,
-                        ),
+                            ? 'Your neighborhood: 1 home within '
+                                  '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}'
+                            : 'Your neighborhood: all $homes homes within '
+                                  '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
+                        key: const ValueKey('homes-all-note'),
+                        style: _valueStyle,
+                      )
+                    else ...[
+                      Text(
+                        // "Up to" while the homes there are not known yet.
+                        '${available <= 0 ? 'Up to ' : ''}$homes homes within '
+                        '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
+                        style: _valueStyle,
+                      ),
+                      SizedBox(height: 8.h),
+                      OptionChips(
+                        options: choices,
+                        selected: setting,
+                        keyPrefix: 'homes',
+                        labels: {
+                          for (final c in choices)
+                            c: SearchRange.homeChoiceLabel(c, available),
+                        },
+                        captions: {
+                          for (final c in choices)
+                            c: SearchRange.homeChoiceCaption(c, available),
+                        },
+                        onSelected: (h) {
+                          selectedRadiusRx.value = h;
+                          // Keep the daily goal within the neighborhood.
+                          final lowered = SearchRange.clampGoal(
+                            selectedTargetRx.value,
+                            _homesFor(h),
+                          );
+                          if (lowered != selectedTargetRx.value) {
+                            selectedTargetRx.value = lowered;
+                            _goalLoweredRx.value = true;
+                          }
+                        },
                       ),
                     ],
-                    SizedBox(height: 8.h),
-                    OptionChips(
-                      options: SearchRange.options,
-                      selected: setting,
-                      keyPrefix: 'homes',
-                      onSelected: (h) {
-                        selectedRadiusRx.value = h;
-                        // Keep the daily goal within the neighborhood.
-                        final lowered = SearchRange.clampGoal(
-                          selectedTargetRx.value,
-                          _homesFor(h),
-                        );
-                        if (lowered != selectedTargetRx.value) {
-                          selectedTargetRx.value = lowered;
-                          _goalLoweredRx.value = true;
-                        }
-                      },
-                    ),
 
                     // Says why the daily goal just changed.
                     if (_goalLoweredRx.value)

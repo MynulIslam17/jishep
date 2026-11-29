@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/core/data/user_repository.dart';
 import 'package:gps_cielo/core/models/user_model.dart';
 import 'package:gps_cielo/core/utils/firebase_error_mapper.dart';
@@ -212,6 +213,7 @@ class AuthService {
     required double longitude,
     required double searchRadiusKm,
     required int dailyPrayerTarget,
+    int radiusHomes = SearchRange.defaultHomes,
     String? prayerIntention,
   }) async {
     final user = _authRepository.currentUser;
@@ -222,7 +224,8 @@ class AuthService {
       'latitude': latitude,
       'longitude': longitude,
       'searchRadiusKm': searchRadiusKm,
-      'dailyPrayerTarget': dailyPrayerTarget,
+      'dailyPrayerTarget': SearchRange.normalizeGoal(dailyPrayerTarget),
+      'radiusHomes': SearchRange.normalize(radiusHomes),
       // Only when chosen (needs the rules that allow `prayerIntention`).
       'prayerIntention': ?intention,
     };

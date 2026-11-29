@@ -71,6 +71,53 @@ void main() {
     store = HouseholdStore(repository, FakeNotificationRepository());
   });
 
+  group('neighborhood size (5 or all, up to 10)', () {
+    test('3 homes: all 3 are used and published as available', () async {
+      repository.available = 3;
+      await store.bindUser(_user());
+      await settle();
+      expect(homeIds(), ['demo_0', 'demo_1', 'demo_2']);
+      expect(store.availableHomes.value, 3);
+    });
+
+    test('"All" (10) and the neighborhood grows from 3 to 7: the round takes '
+        'the new homes, keeps the first ones', () async {
+      repository.available = 3;
+      await store.bindUser(_user());
+      await settle();
+      repository.available = 7;
+      await store.refreshHome();
+      await settle();
+      expect(homeIds(), [for (var i = 0; i < 7; i++) 'demo_$i']);
+      expect(store.availableHomes.value, 7);
+      expect(repository.rounds['alice']!['r0']!.members, hasLength(7));
+    });
+
+    test('"5" and the neighborhood grows from 3 to 7: 5 homes', () async {
+      repository.available = 3;
+      await store.bindUser(_user(radiusHomes: 5));
+      await settle();
+      repository.available = 7;
+      await store.refreshHome();
+      await settle();
+      expect(homeIds(), [for (var i = 0; i < 5; i++) 'demo_$i']);
+      expect(store.availableHomes.value, 7);
+    });
+
+    test('Settings 10 -> 5 -> 10 with 8 homes: 8, 5, 8', () async {
+      repository.available = 8;
+      await store.bindUser(_user());
+      await settle();
+      expect(homeIds(), hasLength(8));
+      await store.bindUser(_user(radiusHomes: 5));
+      await settle();
+      expect(homeIds(), hasLength(5));
+      await store.bindUser(_user());
+      await settle();
+      expect(homeIds(), hasLength(8));
+    });
+  });
+
   group('round membership is fixed', () {
     test('the first load records the round\'s homes and center', () async {
       await store.bindUser(_user());

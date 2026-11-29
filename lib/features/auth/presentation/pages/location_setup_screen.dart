@@ -378,6 +378,7 @@ class _GoalStep extends GetView<LocationSetupController> {
                     homes: homes,
                     pace: goals[i] == 1 ? 'Steady' : 'Faster',
                     selected: selected == goals[i],
+                    enabled: goals[i] <= homes || homes <= 0,
                     onTap: () => controller.setDailyGoal(goals[i]),
                   ),
                 ),
@@ -518,6 +519,7 @@ class _GoalCard extends StatelessWidget {
     required this.pace,
     required this.selected,
     required this.onTap,
+    this.enabled = true,
     super.key,
   });
 
@@ -527,6 +529,9 @@ class _GoalCard extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// False when there are fewer neighbors than [perDay] (shown faded).
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     final days = homes > 0 ? (homes / perDay).ceil() : null;
@@ -534,132 +539,136 @@ class _GoalCard extends StatelessWidget {
     return Semantics(
       button: true,
       selected: selected,
+      enabled: enabled,
       label: '$perDay ${perDay == 1 ? 'neighbor' : 'neighbors'} a day',
       child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOut,
-          padding: EdgeInsets.fromLTRB(14.w, 14.h, 14.w, 14.h),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0xFFF2F5FB) : AppColors.surface,
-            borderRadius: BorderRadius.circular(18.r),
-            border: Border.all(
-              color: selected ? AppColors.primaryNavy : AppColors.border,
-              width: selected ? 2 : 1,
+        onTap: enabled ? onTap : null,
+        child: Opacity(
+          opacity: enabled ? 1 : 0.4,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut,
+            padding: EdgeInsets.fromLTRB(14.w, 14.h, 14.w, 14.h),
+            decoration: BoxDecoration(
+              color: selected ? const Color(0xFFF2F5FB) : AppColors.surface,
+              borderRadius: BorderRadius.circular(18.r),
+              border: Border.all(
+                color: selected ? AppColors.primaryNavy : AppColors.border,
+                width: selected ? 2 : 1,
+              ),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: AppColors.primaryNavy.withValues(alpha: 0.12),
+                        blurRadius: 16,
+                        offset: const Offset(0, 6),
+                      ),
+                    ]
+                  : const [],
             ),
-            boxShadow: selected
-                ? [
-                    BoxShadow(
-                      color: AppColors.primaryNavy.withValues(alpha: 0.12),
-                      blurRadius: 16,
-                      offset: const Offset(0, 6),
-                    ),
-                  ]
-                : const [],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Flexible(
-                    child: Container(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: 8.w,
-                        vertical: 3.h,
-                      ),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? AppColors.primaryGold.withValues(alpha: 0.18)
-                            : AppColors.inputSurface,
-                        borderRadius: BorderRadius.circular(20.r),
-                      ),
-                      child: Text(
-                        pace,
-                        style: AppTypography.label(
-                          color: selected
-                              ? AppColors.primaryGoldDark
-                              : AppColors.textSecondary,
-                          fontSize: 10.5.sp,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  SizedBox(width: 8.w),
-                  const Spacer(),
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
-                    width: 22.r,
-                    height: 22.r,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: selected
-                          ? AppColors.primaryNavy
-                          : Colors.transparent,
-                      border: Border.all(
-                        color: selected
-                            ? AppColors.primaryNavy
-                            : AppColors.border,
-                        width: 2,
-                      ),
-                    ),
-                    child: selected
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: 14.r,
-                            color: Colors.white,
-                          )
-                        : null,
-                  ),
-                ],
-              ),
-              SizedBox(height: 12.h),
-              Text(
-                '$perDay',
-                style: AppTypography.heading(
-                  color: accent,
-                  fontSize: 36.sp,
-                  fontWeight: FontWeight.w800,
-                ).copyWith(height: 1),
-              ),
-              SizedBox(height: 4.h),
-              Text(
-                perDay == 1 ? 'neighbor a day' : 'neighbors a day',
-                style: AppTypography.label(
-                  color: AppColors.textPrimary,
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (days != null) ...[
-                SizedBox(height: 10.h),
-                Divider(height: 1, color: AppColors.border),
-                SizedBox(height: 10.h),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.event_repeat_rounded,
-                      size: 14.r,
-                      color: AppColors.textSecondary,
-                    ),
-                    SizedBox(width: 5.w),
-                    Expanded(
-                      child: Text(
-                        'Round in ~$days ${days == 1 ? 'day' : 'days'}',
-                        style: AppTypography.body(
-                          color: AppColors.textSecondary,
-                          fontSize: 11.5.sp,
+                    Flexible(
+                      child: Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 8.w,
+                          vertical: 3.h,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? AppColors.primaryGold.withValues(alpha: 0.18)
+                              : AppColors.inputSurface,
+                          borderRadius: BorderRadius.circular(20.r),
+                        ),
+                        child: Text(
+                          pace,
+                          style: AppTypography.label(
+                            color: selected
+                                ? AppColors.primaryGoldDark
+                                : AppColors.textSecondary,
+                            fontSize: 10.5.sp,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                    ),
+                    SizedBox(width: 8.w),
+                    const Spacer(),
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      width: 22.r,
+                      height: 22.r,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: selected
+                            ? AppColors.primaryNavy
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: selected
+                              ? AppColors.primaryNavy
+                              : AppColors.border,
+                          width: 2,
+                        ),
+                      ),
+                      child: selected
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 14.r,
+                              color: Colors.white,
+                            )
+                          : null,
                     ),
                   ],
                 ),
+                SizedBox(height: 12.h),
+                Text(
+                  '$perDay',
+                  style: AppTypography.heading(
+                    color: accent,
+                    fontSize: 36.sp,
+                    fontWeight: FontWeight.w800,
+                  ).copyWith(height: 1),
+                ),
+                SizedBox(height: 4.h),
+                Text(
+                  perDay == 1 ? 'neighbor a day' : 'neighbors a day',
+                  style: AppTypography.label(
+                    color: AppColors.textPrimary,
+                    fontSize: 13.sp,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                if (days != null) ...[
+                  SizedBox(height: 10.h),
+                  Divider(height: 1, color: AppColors.border),
+                  SizedBox(height: 10.h),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.event_repeat_rounded,
+                        size: 14.r,
+                        color: AppColors.textSecondary,
+                      ),
+                      SizedBox(width: 5.w),
+                      Expanded(
+                        child: Text(
+                          'Round in ~$days ${days == 1 ? 'day' : 'days'}',
+                          style: AppTypography.body(
+                            color: AppColors.textSecondary,
+                            fontSize: 11.5.sp,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

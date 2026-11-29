@@ -39,6 +39,7 @@ class _Location implements LocationService {
 
 class _Service implements AuthService {
   Map<String, Object>? saved;
+  int? savedRadiusHomes;
 
   @override
   Future<void> updateLocation({
@@ -47,6 +48,7 @@ class _Service implements AuthService {
     required double longitude,
     required double searchRadiusKm,
     required int dailyPrayerTarget,
+    int radiusHomes = 10,
     String? prayerIntention,
   }) async {
     saved = {
@@ -55,6 +57,7 @@ class _Service implements AuthService {
       'longitude': longitude,
       'dailyPrayerTarget': dailyPrayerTarget,
     };
+    savedRadiusHomes = radiusHomes;
   }
 
   @override
@@ -398,6 +401,33 @@ void main() {
       expect(c.spotStatus.value, SpotStatus.noHomes);
       await c.confirmLocation();
       expect(service.saved, isNull);
+    });
+  });
+
+  group('signup follows the same neighborhood rules as Settings', () {
+    test('1 neighbor: 1 a day, "2 a day" is off', () async {
+      final c = make();
+      c.selectSuggestion(house);
+      answers.add(homes(1));
+      await c.continueFromAddress();
+      expect(c.dailyGoal.value, 1);
+      expect(c.goalAvailable(2), isFalse);
+      c.setDailyGoal(2);
+      expect(c.dailyGoal.value, 1, reason: '2 a day with 1 neighbor is off');
+      await c.confirmLocation();
+      expect(service.saved!['dailyPrayerTarget'], 1);
+    });
+
+    test('3 neighbors: both goals; "all homes" (10) is saved', () async {
+      final c = make();
+      c.selectSuggestion(house);
+      answers.add(homes(3));
+      await c.continueFromAddress();
+      expect(c.goalAvailable(2), isTrue);
+      c.setDailyGoal(2);
+      await c.confirmLocation();
+      expect(service.saved!['dailyPrayerTarget'], 2);
+      expect(service.savedRadiusHomes, 10);
     });
   });
 

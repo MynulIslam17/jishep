@@ -54,7 +54,9 @@ service cloud.firestore {
 
     // ---------------------------------------------------------------
     // Daily prayer limit (client requirement 2026-11-28): at most 2 new
-    // prayers per user per prayer day. The prayer day is the calendar day
+    // prayers per user per prayer day, and at most the user's own daily
+    // goal (users/{uid}.dailyPrayerTarget: 1 -> 1 a day; 2, missing or an
+    // older value -> 2), the same as the app (2026-11-29). The prayer day is the calendar day
     // in US Central Standard Time (UTC-6, all year), computed from the
     // SERVER's clock (request.time), so app restarts, device clocks or a
     // second phone cannot change it. users/{uid}/prayer_days/{day}.ids
@@ -81,6 +83,13 @@ service cloud.firestore {
     function isPrayerDay(day) {
       return day == prayerDayAt(0) || day == prayerDayAt(-2)
         || day == prayerDayAt(2);
+    }
+
+    // New prayers allowed per prayer day for [uid]: its daily goal (1 or 2).
+    function dailyGoalOf(uid) {
+      let goal = get(/databases/$(database)/documents/users/$(uid)).data
+        .get('dailyPrayerTarget', 2);
+      return goal == 1 ? 1 : 2;
     }
 
     function prayerDayPath(uid, day) {
@@ -120,6 +129,12 @@ service cloud.firestore {
         && optIntIn('dailyPrayerTarget', 1, 100)
         && optIntIn('prayerCycleTarget', 1, 1000)
         && optIntIn('radiusHomes', 1, 200)
+        // Prayer preferences: this app writes a daily goal of 1 or 2 and 5
+        // or 10 homes (10 = all available). Builds already installed
+        // (1.0.0/1.0.1) still write older values (10 a day, 25 homes), so
+        // those are accepted and read the same way everywhere: the app's
+        // SearchRange snaps them (goal -> 2, homes -> 5 or 10) and the
+        // daily prayer limit below uses dailyGoalOf (1 -> 1, else 2).
         && optNumberIn('searchRadiusKm', 0.1, 50)
         && optNumberIn('latitude', -90, 90)
         && optNumberIn('longitude', -180, 180)
@@ -303,7 +318,8 @@ service cloud.firestore {
           && data().ids is list
           && data().ids.size() <= 2
           && data().updatedAt == request.time
-          && (addsOne() || removesOne());
+          // Undo is always allowed; a new prayer only within the goal.
+          && (removesOne() || (addsOne() && newIds().size() <= dailyGoalOf(uid)));
         allow delete: if false;
       }
 

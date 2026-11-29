@@ -103,9 +103,13 @@ class PrayerListController extends GetxController {
     rangeMeters.value = _service.rangeMeters.value;
     homeUnavailable.value = _service.homeUnavailable.value;
     homeNote.value = _service.homeSourceNote.value;
+    // The same daily goal as Settings and the prayer limit.
     plan.value = PrayerListService.buildPlan(
       _service.neighborhood,
-      user?.dailyPrayerTarget ?? SearchRange.defaultGoal,
+      SearchRange.effectiveGoal(
+        user?.dailyPrayerTarget,
+        _service.neighborhood.length,
+      ),
     );
     _maybeStartNewRound();
   }

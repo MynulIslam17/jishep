@@ -13,6 +13,8 @@ class OptionChips extends StatelessWidget {
     this.caption,
     this.keyPrefix = 'option',
     this.disabled = const {},
+    this.labels = const {},
+    this.captions = const {},
     super.key,
   });
 
@@ -27,6 +29,12 @@ class OptionChips extends StatelessWidget {
   /// Options that can't be picked (shown faded).
   final Set<int> disabled;
 
+  /// Text shown instead of the number ("All"), by option.
+  final Map<int, String> labels;
+
+  /// Caption per option (instead of [caption]), e.g. "7 homes".
+  final Map<int, String> captions;
+
   @override
   Widget build(BuildContext context) {
     return Row(
@@ -40,6 +48,7 @@ class OptionChips extends StatelessWidget {
   }
 
   Widget _chip(int option) {
+    final caption = captions[option] ?? this.caption;
     final isSelected = option == selected;
     final isDisabled = disabled.contains(option);
     return Semantics(
@@ -66,7 +75,7 @@ class OptionChips extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '$option',
+                  labels[option] ?? '$option',
                   style: AppTypography.heading(
                     color: isSelected ? Colors.white : AppColors.textPrimary,
                     fontSize: (caption == null ? 14 : 17).sp,
@@ -75,7 +84,7 @@ class OptionChips extends StatelessWidget {
                 ),
                 if (caption != null)
                   Text(
-                    caption!,
+                    caption,
                     style: AppTypography.body(
                       color: isSelected
                           ? Colors.white.withValues(alpha: 0.8)
