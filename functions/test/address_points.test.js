@@ -210,3 +210,14 @@ test('no address, a vague address or an unverified account: coordinates as sent,
   assert.equal((await db.collection('address_points').get()).size, 0);
   await assert.rejects(check({ data: { ...FIRST, address: 42 } }), (e) => e.reason === 'bad_address');
 });
+
+test('an account whose home is already pinned keeps its own point (no "already set" refusal)', async () => {
+  await check({ uid: 'alice', reverse: reverseWith(houses()), property: property() });
+  // bob's home was pinned at the second geocode before address points existed.
+  await check({ uid: 'bob', data: { ...SECOND }, reverse: reverseWith(houses(SECOND).map((c) => ({ ...c, id: `${c.id}b`, mak: `${c.mak}9` }))), property: property() });
+  await db.doc('primary_locations/bob').set({ ...SECOND, version: 1 });
+  const r = await check({ uid: 'bob', data: { ...SECOND, address: ADDRESS_AGAIN }, reverse: never(), property: never() });
+  assert.equal(r.status, 'homes');
+  assert.equal(r.credits, 0);
+  assert.equal(r.latitude, undefined, 'own point, not the address point');
+});

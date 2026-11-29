@@ -478,7 +478,10 @@ async function checkNeighborhood(opts) {
   // The same full address always gets the same point (address_points), so a
   // second geocode of it a few hundred meters away reuses the first search.
   let point = null;
-  if (input.latitude != null && cfg.sharedCache && cfg.allowOwnerNames && opts.verified) {
+  // An account whose home is already pinned keeps that point (signup-only
+  // location, candidatePoint); only a new home takes the address's point.
+  if (input.latitude != null && cfg.sharedCache && cfg.allowOwnerNames && opts.verified &&
+      !(await db.collection('primary_locations').doc(opts.uid).get()).exists) {
     point = await canonicalPoint(db, data.address, input, now, cfg);
   }
   const r = await discoverOwners({
