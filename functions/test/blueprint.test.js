@@ -27,7 +27,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches', 'discovery_jobs']) {
+  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches', 'address_points', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });

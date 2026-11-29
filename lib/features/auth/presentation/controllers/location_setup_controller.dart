@@ -229,6 +229,7 @@ class LocationSetupController extends GetxController {
       var r = await _spotCheck.check(
         latitude: l.latitude,
         longitude: l.longitude,
+        address: l.hasAddress ? l.address : null,
       );
       // Someone else is looking this area up: read their result shortly.
       for (var i = 0; r.status == 'pending' && i < 5; i++) {
@@ -236,6 +237,7 @@ class LocationSetupController extends GetxController {
         r = await _spotCheck.check(
           latitude: l.latitude,
           longitude: l.longitude,
+          address: l.hasAddress ? l.address : null,
         );
       }
       // The address changed while checking: that answer is for another one.
@@ -259,7 +261,7 @@ class LocationSetupController extends GetxController {
     switch (r.status) {
       case 'homes':
         spotHomes.value = r.homes;
-        _checked = l;
+        _checked = _onServerPoint(r, l);
         spotStatus.value = SpotStatus.ok;
         step.value = 1;
       case 'no_homes':
@@ -294,6 +296,26 @@ class LocationSetupController extends GetxController {
       default:
         _retry();
     }
+  }
+
+  /// The same address checked before (maybe by another user) keeps its
+  /// first point, so the saved home matches the stored neighborhood. The
+  /// address text stays as the user picked it.
+  ResolvedLocation _onServerPoint(SpotCheckResult r, ResolvedLocation l) {
+    final lat = r.latitude;
+    final lon = r.longitude;
+    if (lat == null || lon == null) return l;
+    if (lat == l.latitude && lon == l.longitude) return l;
+    final moved = ResolvedLocation(
+      latitude: lat,
+      longitude: lon,
+      address: l.address,
+      source: l.source,
+      exact: l.exact,
+    );
+    _selection.pick(moved);
+    selectedLocation.value = moved;
+    return moved;
   }
 
   void _retry([String? message]) {

@@ -111,12 +111,14 @@ void main() {
   late _Service service;
   late List<Object> answers;
   late List<({double latitude, double longitude})> calls;
+  late List<Object?> sentAddresses;
 
   LocationSetupController make() {
     location = _Location();
     service = _Service();
     answers = [];
     calls = [];
+    sentAddresses = [];
     return LocationSetupController(
       service,
       _Auth(UserModel(id: 'u1', fullName: 'N', email: 'n@example.com')),
@@ -127,6 +129,7 @@ void main() {
             latitude: data['latitude']! as double,
             longitude: data['longitude']! as double,
           ));
+          sentAddresses.add(data['address']);
           final next = answers.isEmpty
               ? <Object?, Object?>{'status': 'incomplete'}
               : answers.removeAt(0);
@@ -339,6 +342,62 @@ void main() {
         'longitude': house.longitude,
         'dailyPrayerTarget': 2,
       });
+    });
+  });
+
+  group('same address checked before (address_points)', () {
+    test('the full address is sent with the check', () async {
+      final c = make();
+      c.selectSuggestion(house);
+      answers.add(homes(10));
+      await c.continueFromAddress();
+      expect(sentAddresses.single, '3510 Helix St, Spring Valley, CA 91977');
+    });
+
+    test(
+      "the server's first point for this address is saved (no second search)",
+      () async {
+        final c = make();
+        c.selectSuggestion(house);
+        // The address was geocoded elsewhere the first time: the server
+        // checked (and stored) the neighborhood at that earlier point.
+        answers.add({
+          ...homes(10),
+          'latitude': 32.7451,
+          'longitude': -116.9952,
+          'addressReused': true,
+        });
+        await c.continueFromAddress();
+        expect(c.spotStatus.value, SpotStatus.ok);
+        expect(c.spotVerified, isTrue);
+        expect(c.selectedLocation.value!.latitude, 32.7451);
+        await c.confirmLocation();
+        expect(service.saved, {
+          'address': '3510 Helix St, Spring Valley, CA 91977',
+          'latitude': 32.7451,
+          'longitude': -116.9952,
+          'dailyPrayerTarget': c.dailyGoal.value,
+        });
+        // Back and Continue: still verified, not checked again.
+        c.back();
+        await c.continueFromAddress();
+        expect(calls, hasLength(1));
+      },
+    );
+
+    test('no homes at the server point -> blocked as before', () async {
+      final c = make();
+      c.selectSuggestion(house);
+      answers.add({
+        'status': 'no_homes',
+        'homes': 0,
+        'latitude': 32.7451,
+        'longitude': -116.9952,
+      });
+      await c.continueFromAddress();
+      expect(c.spotStatus.value, SpotStatus.noHomes);
+      await c.confirmLocation();
+      expect(service.saved, isNull);
     });
   });
 

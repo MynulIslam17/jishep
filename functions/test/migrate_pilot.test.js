@@ -22,7 +22,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['owner_scans', 'owner_properties', 'owner_searches', 'users', 'primary_locations', 'melissa_usage']) await db.recursiveDelete(db.collection(c));
+  for (const c of ['owner_scans', 'owner_properties', 'owner_searches', 'address_points', 'users', 'primary_locations', 'melissa_usage']) await db.recursiveDelete(db.collection(c));
 });
 
 const NOW = new Date('2026-11-23T00:00:00Z');

@@ -67,6 +67,11 @@ const OWNER_DEFAULTS = {
   // credits used up) is not searched again for this many days; reopening
   // is free and says "couldn't confirm", never "no homes".
   searchCacheDays: 365,
+  // Same full address, different geocode: the first checked point is used
+  // for this many days (address_points), if the new geocode lands within
+  // addressReuseMeters of it (farther = a different place, never merged).
+  addressCacheDays: 365,
+  addressReuseMeters: 600,
   concurrency: 4,
   // Condos, townhouses, mobile homes: residential, owner usually lives there.
   includeCondos: true,
@@ -277,6 +282,7 @@ function sameAddress(candidate, property) {
 }
 
 const cache = require('./property_cache');
+const { addressKey, addressId } = require('./address_key');
 
 const dayKey = (now) => now.toISOString().slice(0, 10);
 const monthKey = (now) => `month-${now.toISOString().slice(0, 7)}`;
@@ -460,7 +466,26 @@ async function candidatePoint(db, uid, input, cfg) {
  *   homes, nearestHomeMeters (pin to the nearest eligible house), reason.
  */
 async function checkNeighborhood(opts) {
-  const r = await discoverOwners({ ...opts, candidate: true, queue: false });
+  const { db, now = new Date() } = opts;
+  const cfg = { ...OWNER_DEFAULTS, ...(opts.config || {}) };
+  const data = opts.data == null ? {} : opts.data;
+  if (typeof data !== 'object') throw new OwnerError('invalid-argument', 'bad_input');
+  if (data.address != null && (typeof data.address !== 'string' || data.address.length > 300)) {
+    throw new OwnerError('invalid-argument', 'bad_address');
+  }
+  const input = validateOwners(data);
+  if (!opts.uid) throw new OwnerError('unauthenticated', 'sign_in_required');
+  // The same full address always gets the same point (address_points), so a
+  // second geocode of it a few hundred meters away reuses the first search.
+  let point = null;
+  if (input.latitude != null && cfg.sharedCache && cfg.allowOwnerNames && opts.verified) {
+    point = await canonicalPoint(db, data.address, input, now, cfg);
+  }
+  const r = await discoverOwners({
+    ...opts,
+    data: point ? { ...data, latitude: point.latitude, longitude: point.longitude } : data,
+    candidate: true, queue: false,
+  });
   const homes = r.records.length;
   const nearestHomeMeters = homes ? Math.min(...r.records.map((x) => x.distanceMeters)) : null;
   let status;
@@ -476,7 +501,43 @@ async function checkNeighborhood(opts) {
     status, homes, nearestHomeMeters, completeness: r.completeness,
     ...(r.limited && homes === 0 ? { reason: r.limited } : {}),
     cached: r.cached !== false, credits: r.credits || 0,
+    ...(point ? { latitude: point.latitude, longitude: point.longitude, addressReused: point.reused } : {}),
   };
+}
+
+/**
+ * The point of a full US address (address_points/{id}, 365 days, shared).
+ * First writer wins inside a transaction, so two simultaneous checks of the
+ * same address end up on one point (and one paid search, via its lease).
+ * A saved point more than `addressReuseMeters` from the new geocode is not
+ * trusted (address text mismatch): the new point replaces it. Different
+ * house numbers, streets, units or ZIP codes never share a key, and a
+ * reused point goes through exactly the same eligibility rules.
+ * Returns `{latitude, longitude, reused}` or null (no full address).
+ */
+async function canonicalPoint(db, address, input, now, cfg) {
+  const key = addressKey(address);
+  if (!key) return null;
+  const ref = db.collection('address_points').doc(addressId(key));
+  const days = cfg.addressCacheDays || cfg.searchCacheDays || 365;
+  return db.runTransaction(async (tx) => {
+    const doc = await tx.get(ref);
+    if (doc.exists) {
+      const d = doc.data();
+      const until = d.expiresAt && d.expiresAt.toMillis ? d.expiresAt.toMillis() : 0;
+      if (until > now.getTime() && Number.isFinite(d.latitude) && Number.isFinite(d.longitude) &&
+          cache.haversineMeters(input.latitude, input.longitude, d.latitude, d.longitude) <= cfg.addressReuseMeters) {
+        tx.update(ref, { lastUsedAt: Timestamp.fromDate(now), uses: FieldValue.increment(1) });
+        return { latitude: d.latitude, longitude: d.longitude, reused: true };
+      }
+    }
+    tx.set(ref, {
+      key, latitude: input.latitude, longitude: input.longitude,
+      createdAt: Timestamp.fromDate(now), lastUsedAt: Timestamp.fromDate(now), uses: 1,
+      expiresAt: Timestamp.fromMillis(now.getTime() + days * 86400000),
+    });
+    return { latitude: input.latitude, longitude: input.longitude, reused: false };
+  });
 }
 
 /**

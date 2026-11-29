@@ -8,6 +8,8 @@ class SpotCheckResult {
     this.homes = 0,
     this.nearestHomeMeters,
     this.reason,
+    this.latitude,
+    this.longitude,
   });
 
   /// `homes`, `no_homes`, `unconfirmed` (searched to its limits without a
@@ -24,14 +26,25 @@ class SpotCheckResult {
   /// Why a check was refused (`user_daily_limit`, `unverified`, ...).
   final String? reason;
 
+  /// The point the server checked. For an address checked before (by anyone)
+  /// it is that first check's point, which may differ from this geocode;
+  /// saving it keeps the home on the stored neighborhood (no second search).
+  final double? latitude;
+  final double? longitude;
+
   factory SpotCheckResult.fromMap(Map<Object?, Object?> data) {
     final homes = data['homes'];
     final nearest = data['nearestHomeMeters'];
+    final lat = data['latitude'];
+    final lon = data['longitude'];
+    final hasPoint = lat is num && lon is num;
     return SpotCheckResult(
       status: data['status']?.toString() ?? 'incomplete',
       homes: homes is num ? homes.toInt() : 0,
       nearestHomeMeters: nearest is num ? nearest.round() : null,
       reason: data['reason']?.toString(),
+      latitude: hasPoint ? lat.toDouble() : null,
+      longitude: hasPoint ? lon.toDouble() : null,
     );
   }
 }
@@ -61,7 +74,12 @@ class SpotCheckService {
   Future<SpotCheckResult> check({
     required double latitude,
     required double longitude,
+    String? address,
   }) async => SpotCheckResult.fromMap(
-    await _call({'latitude': latitude, 'longitude': longitude}),
+    await _call({
+      'latitude': latitude,
+      'longitude': longitude,
+      if (address != null && address.isNotEmpty) 'address': address,
+    }),
   );
 }
