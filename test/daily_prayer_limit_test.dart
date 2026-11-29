@@ -239,9 +239,10 @@ void main() {
         await settle();
         expect(store.dailyGoal.value, 1);
         expect(store.prayersLeftToday, 1);
-        await store.togglePray('demo_0');
+        expect(await store.togglePray('demo_0'), isTrue);
         expect(store.prayersLeftToday, 0);
-        await store.togglePray('demo_1');
+        // Refused: reported to the caller (the sheet's button goes back).
+        expect(await store.togglePray('demo_1'), isFalse);
         expect(repository.savedStatuses, hasLength(1));
         expect(store.findById('demo_1')?.isPrayed, isFalse);
         expect(
@@ -262,7 +263,7 @@ void main() {
       await store.bindUser(user());
       await settle();
       repository.limitReached = true; // another phone used today's prayers
-      await store.togglePray('demo_0');
+      expect(await store.togglePray('demo_0'), isFalse);
       expect(store.findById('demo_0')?.isPrayed, isFalse);
       expect(store.prayedCount.value, 0);
       expect(store.prayersLeftToday, 0);

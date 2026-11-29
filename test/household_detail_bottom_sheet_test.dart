@@ -151,4 +151,73 @@ void main() {
       expect(find.textContaining('Owner'), findsNothing);
     });
   });
+
+  group('Mark as Prayed follows what was really saved', () {
+    Future<void> pumpSheet(
+      WidgetTester tester, {
+      Future<bool> Function()? onPrayToggle,
+      Future<bool> Function(HouseholdModel)? onPraySave,
+    }) async {
+      await tester.pumpWidget(
+        createTestWidget(
+          child: HouseholdDetailBottomSheet(
+            household: testHousehold,
+            onPrayToggle: onPrayToggle,
+            onPraySave: onPraySave,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder button(String text) => find.descendant(
+      of: find.byKey(const ValueKey('household-pray')),
+      matching: find.text(text),
+    );
+
+    Future<void> tapPray(WidgetTester tester) async {
+      await tester.ensureVisible(find.byKey(const ValueKey('household-pray')));
+      await tester.tap(find.byKey(const ValueKey('household-pray')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('daily goal reached (refused): stays "Mark as Prayed"', (
+      tester,
+    ) async {
+      var calls = 0;
+      await pumpSheet(
+        tester,
+        onPrayToggle: () async {
+          calls++;
+          return false;
+        },
+      );
+      await tapPray(tester);
+      expect(calls, 1);
+      expect(button('Mark as Prayed'), findsOneWidget);
+      expect(button('Prayed'), findsNothing);
+    });
+
+    testWidgets('saved: shows "Prayed"', (tester) async {
+      await pumpSheet(tester, onPrayToggle: () async => true);
+      await tapPray(tester);
+      expect(button('Prayed'), findsOneWidget);
+    });
+
+    testWidgets('Follow-up sheet (save callback) refused: stays unprayed', (
+      tester,
+    ) async {
+      HouseholdModel? sent;
+      await pumpSheet(
+        tester,
+        onPraySave: (h) async {
+          sent = h;
+          return false;
+        },
+      );
+      await tapPray(tester);
+      expect(sent?.isPrayed, isTrue);
+      expect(button('Mark as Prayed'), findsOneWidget);
+    });
+  });
 }

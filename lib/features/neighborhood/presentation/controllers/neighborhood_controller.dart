@@ -77,7 +77,7 @@ class NeighborhoodController extends GetxController {
 
   Future<void> zoomOut() => mapHandle.zoomOut();
 
-  Future<void> togglePray(HouseholdModel household) {
+  Future<bool> togglePray(HouseholdModel household) {
     return _service.togglePray(household.id);
   }
 

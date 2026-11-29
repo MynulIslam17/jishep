@@ -78,7 +78,8 @@ class FollowUpService {
 
   Future<void> refreshHouseholds() => _store.refreshHome();
 
-  Future<void> updateHousehold(HouseholdModel household) {
+  /// False when refused (today's goal reached) or not saved.
+  Future<bool> updateHousehold(HouseholdModel household) {
     return _store.saveHousehold(household);
   }
 }

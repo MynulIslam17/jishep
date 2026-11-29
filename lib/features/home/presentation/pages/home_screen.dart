@@ -256,7 +256,7 @@ class HomeScreen extends GetView<HomeController> {
   }
 
   Widget _row(BuildContext context, HouseholdModel household) {
-    void pray() => controller.togglePray(household);
+    Future<bool> pray() => controller.togglePray(household);
     return HouseholdRow(
       key: ValueKey('home-today-${household.id}'),
       household: household,

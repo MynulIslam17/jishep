@@ -177,7 +177,7 @@ class PrayerListService {
     );
   }
 
-  Future<void> togglePray(String householdId) {
+  Future<bool> togglePray(String householdId) {
     return _store.togglePray(householdId);
   }
 

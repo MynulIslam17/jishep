@@ -192,9 +192,8 @@ class FollowUpController extends GetxController {
     searchQuery.value = query;
   }
 
-  void updateHousehold(HouseholdModel updated) {
-    _service.updateHousehold(updated);
-  }
+  Future<bool> updateHousehold(HouseholdModel updated) =>
+      _service.updateHousehold(updated);
 
   @override
   void onClose() {

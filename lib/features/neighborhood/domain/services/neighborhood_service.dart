@@ -24,7 +24,7 @@ class NeighborhoodService {
 
   Future<void> refreshHouseholds() => _store.refreshHouseholds();
 
-  Future<void> togglePray(String householdId) {
+  Future<bool> togglePray(String householdId) {
     return _store.togglePray(householdId);
   }
 

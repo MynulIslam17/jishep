@@ -929,10 +929,12 @@ class HouseholdStore extends GetxService {
   }
 
   /// Marks [id] prayed for (in the current cycle), or undoes it.
-  Future<void> togglePray(String id) async {
+  /// True when the change was saved (false: refused, e.g. today's goal
+  /// already reached, or the write failed and was taken back).
+  Future<bool> togglePray(String id) async {
     final current = findById(id);
-    if (current == null) return;
-    await saveHousehold(current.copyWith(isPrayed: !current.isPrayed));
+    if (current == null) return false;
+    return saveHousehold(current.copyWith(isPrayed: !current.isPrayed));
   }
 
   Future<void> toggleVisited(String id) async {
@@ -953,12 +955,14 @@ class HouseholdStore extends GetxService {
   }
 
   /// Persists the status fields of [updated] for the signed-in user.
-  Future<void> saveHousehold(HouseholdModel updated) async {
+  /// True when saved (or nothing to change); false when refused (today's
+  /// goal reached) or the write failed (taken back).
+  Future<bool> saveHousehold(HouseholdModel updated) async {
     final uid = _uid;
-    if (uid == null) return;
+    if (uid == null) return false;
 
     final current = findById(updated.id);
-    if (current != null && current.hasSameStatusAs(updated)) return;
+    if (current != null && current.hasSameStatusAs(updated)) return true;
 
     final previous = _statuses[updated.id];
     final wasPrayedInCycle =
@@ -973,7 +977,7 @@ class HouseholdStore extends GetxService {
         PrayerDay.limitTitle,
         PrayerDay.goalReachedMessage(dailyGoal.value),
       );
-      return;
+      return false;
     }
     // Undoing a prayer made today gives its place back (server too).
     final unprayedToday =
@@ -1054,6 +1058,7 @@ class HouseholdStore extends GetxService {
       } else if (unprayedToday) {
         prayersToday.value = math.max(0, prayersToday.value - 1);
       }
+      return true;
     } catch (error) {
       _countChange(next, previous);
       if (eventDelta != 0) _countPrayerEvent(-eventDelta);
@@ -1064,15 +1069,20 @@ class HouseholdStore extends GetxService {
       }
       _rebuild();
       if (error is DailyPrayerLimitException) {
+        // Refused by the server (e.g. prayed on another phone today).
         _rollPrayerDay();
-        prayersToday.value = PrayerDay.dailyLimit;
-        SnackbarService.showInfo(PrayerDay.limitTitle, PrayerDay.limitMessage);
-        return;
+        prayersToday.value = math.max(prayersToday.value, dailyGoal.value);
+        SnackbarService.showInfo(
+          PrayerDay.limitTitle,
+          PrayerDay.goalReachedMessage(dailyGoal.value),
+        );
+        return false;
       }
       SnackbarService.showError(
         'Could not save',
         FirebaseErrorMapper.message(error),
       );
+      return false;
     }
   }
 

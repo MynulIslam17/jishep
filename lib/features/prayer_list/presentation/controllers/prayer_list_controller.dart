@@ -116,7 +116,7 @@ class PrayerListController extends GetxController {
 
   Future<void> loadTodayPrayers() => _service.refreshHouseholds();
 
-  Future<void> togglePray(HouseholdModel household) {
+  Future<bool> togglePray(HouseholdModel household) {
     return _service.togglePray(household.id);
   }
 

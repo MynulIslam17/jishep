@@ -110,7 +110,7 @@ class HomeController extends GetxController {
 
   Future<void> reload() => _homeService.refreshNeighborhood();
 
-  Future<void> togglePray(HouseholdModel household) {
+  Future<bool> togglePray(HouseholdModel household) {
     return _homeService.togglePray(household.id);
   }
 

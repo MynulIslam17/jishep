@@ -180,7 +180,7 @@ class PrayerListScreen extends GetView<PrayerListController> {
       separatorBuilder: (context, _) => SizedBox(height: 10.h),
       itemBuilder: (context, index) {
         final household = homes[index];
-        void pray() => controller.togglePray(household);
+        Future<bool> pray() => controller.togglePray(household);
         return KeyedSubtree(
           key: ValueKey('$keyPrefix-${household.id}'),
           child: HouseholdRow(

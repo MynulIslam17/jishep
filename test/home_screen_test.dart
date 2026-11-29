@@ -36,7 +36,10 @@ class _Home implements HomeService {
   Stream<int> watchUnreadNotificationCount() => Stream.value(2);
 
   @override
-  Future<void> togglePray(String householdId) async => prayed.add(householdId);
+  Future<bool> togglePray(String householdId) async {
+    prayed.add(householdId);
+    return true;
+  }
 
   @override
   Future<void> refreshNeighborhood() async {}

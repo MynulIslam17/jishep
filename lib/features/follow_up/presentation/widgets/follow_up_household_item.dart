@@ -9,7 +9,9 @@ import 'package:gps_cielo/shared/widgets/bottom_sheets/household_detail_bottom_s
 class FollowUpHouseholdItem extends StatelessWidget {
   final HouseholdModel item;
   final FollowUpTab selectedTab;
-  final ValueChanged<HouseholdModel> onUpdated;
+
+  /// Saves a change; false when it was refused (today's goal reached).
+  final Future<bool> Function(HouseholdModel) onUpdated;
 
   /// False when the household is outside the user's home neighborhood
   /// (found by searching another place on Home).
@@ -37,6 +39,7 @@ class FollowUpHouseholdItem extends StatelessWidget {
           initialOpenNotes:
               item.hasFollowUp || selectedTab == FollowUpTab.followUp,
           onUpdated: onUpdated,
+          onPraySave: onUpdated,
         );
       },
       borderRadius: BorderRadius.circular(16.r),
@@ -209,6 +212,7 @@ class FollowUpHouseholdItem extends StatelessWidget {
                             household: item,
                             initialOpenNotes: true,
                             onUpdated: onUpdated,
+                            onPraySave: onUpdated,
                           );
                         },
                         child: Container(

@@ -171,7 +171,7 @@ class NeighborhoodScreen extends GetView<NeighborhoodController> {
   }
 
   Widget _row(BuildContext context, HouseholdModel household, int number) {
-    void pray() => controller.togglePray(household);
+    Future<bool> pray() => controller.togglePray(household);
     return HouseholdRow(
       key: ValueKey('area-${household.id}'),
       household: household,

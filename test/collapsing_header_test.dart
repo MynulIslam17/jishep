@@ -153,7 +153,7 @@ void main() {
             item: item,
             selectedTab: FollowUpTab.all,
             nearHome: nearHome,
-            onUpdated: (_) {},
+            onUpdated: (_) async => true,
           ),
         ),
       );

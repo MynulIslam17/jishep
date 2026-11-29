@@ -23,7 +23,7 @@ class HomeService {
   /// Reloads "my neighborhood" (around the saved home).
   Future<void> refreshNeighborhood() => _store.refreshHome();
 
-  Future<void> togglePray(String householdId) {
+  Future<bool> togglePray(String householdId) {
     return _store.togglePray(householdId);
   }
 

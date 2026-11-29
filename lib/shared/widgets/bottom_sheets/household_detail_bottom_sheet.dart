@@ -11,7 +11,14 @@ import 'package:gps_cielo/shared/widgets/household/household_row.dart';
 class HouseholdDetailBottomSheet extends StatefulWidget {
   final HouseholdModel household;
   final ValueChanged<HouseholdModel>? onUpdated;
-  final VoidCallback? onPrayToggle;
+
+  /// Saves the prayer toggle; completes with false when it was refused
+  /// (today's goal reached) or failed, and the button goes back.
+  final Future<bool> Function()? onPrayToggle;
+
+  /// Without [onPrayToggle]: saves the household with the new prayer state
+  /// (false = refused, the button goes back).
+  final Future<bool> Function(HouseholdModel)? onPraySave;
   final bool initialOpenNotes;
 
   /// Where the distance is measured from; by default the saved home.
@@ -21,6 +28,7 @@ class HouseholdDetailBottomSheet extends StatefulWidget {
     required this.household,
     this.onUpdated,
     this.onPrayToggle,
+    this.onPraySave,
     this.initialOpenNotes = false,
     this.from,
     super.key,
@@ -30,7 +38,8 @@ class HouseholdDetailBottomSheet extends StatefulWidget {
     BuildContext context, {
     required HouseholdModel household,
     ValueChanged<HouseholdModel>? onUpdated,
-    VoidCallback? onPrayToggle,
+    Future<bool> Function()? onPrayToggle,
+    Future<bool> Function(HouseholdModel)? onPraySave,
     bool initialOpenNotes = false,
   }) {
     return showModalBottomSheet<void>(
@@ -41,6 +50,7 @@ class HouseholdDetailBottomSheet extends StatefulWidget {
         household: household,
         onUpdated: onUpdated,
         onPrayToggle: onPrayToggle,
+        onPraySave: onPraySave,
         initialOpenNotes: initialOpenNotes,
       ),
     );
@@ -119,18 +129,29 @@ class _HouseholdDetailBottomSheetState
     }
   }
 
-  void _togglePray() {
+  Future<void> _togglePray() async {
+    final wasPrayed = _currentHousehold.isPrayed;
     setState(() {
-      _currentHousehold = _currentHousehold.copyWith(
-        isPrayed: !_currentHousehold.isPrayed,
-      );
+      _currentHousehold = _currentHousehold.copyWith(isPrayed: !wasPrayed);
     });
     // One save: the toggle when given, otherwise the full update.
     final toggle = widget.onPrayToggle;
+    final save = widget.onPraySave;
+    final bool saved;
     if (toggle != null) {
-      toggle();
+      saved = await toggle();
+    } else if (save != null) {
+      saved = await save(_currentHousehold);
     } else {
       widget.onUpdated?.call(_currentHousehold);
+      return;
+    }
+    // Refused (today's goal reached) or failed: the button shows what is
+    // really saved, never "Prayed" for a prayer that was not counted.
+    if (!saved && mounted && _currentHousehold.isPrayed != wasPrayed) {
+      setState(() {
+        _currentHousehold = _currentHousehold.copyWith(isPrayed: wasPrayed);
+      });
     }
   }
 

@@ -24,6 +24,28 @@ double searchCircleRadiusMeters(
   return math.max(_minCircleMeters, (farthest ?? 0) + 25);
 }
 
+/// Groups households whose pins would overlap on screen ([project] gives
+/// each one's screen position; closer than [minPixels] = one pin). Every
+/// household is in exactly one group, so the pins always add up to the
+/// homes found (two condos in one building = one pin marked "2").
+List<List<HouseholdModel>> groupOverlappingPins(
+  List<HouseholdModel> households,
+  Offset Function(HouseholdModel household) project,
+  double minPixels,
+) {
+  final groups = <({Offset at, List<HouseholdModel> homes})>[];
+  for (final h in households) {
+    final at = project(h);
+    final i = groups.indexWhere((g) => (g.at - at).distance < minPixels);
+    if (i < 0) {
+      groups.add((at: at, homes: [h]));
+    } else {
+      groups[i].homes.add(h);
+    }
+  }
+  return [for (final g in groups) g.homes];
+}
+
 /// The north, east, south and west edges of a circle.
 List<LatLng> searchCircleBounds(LatLng center, double radiusMeters) {
   const distance = Distance();
@@ -240,6 +262,81 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
     );
   }
 
+  /// One pin for homes too close to tell apart, with how many ("2").
+  /// Tapping zooms in to separate them; homes at the very same point (one
+  /// building) open the first one.
+  Marker _groupMarker(List<HouseholdModel> group) {
+    final size = _pinSize;
+    final allPrayed = group.every((h) => h.isPrayed);
+    final badge = math.max(14.0, size * 0.6);
+    final pin = SizedBox(
+      width: size + badge / 2,
+      height: size + badge / 2,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: HouseMarker(
+              size: size,
+              color: allPrayed ? prayedGreen : AppColors.primaryNavy,
+            ),
+          ),
+          Positioned(
+            right: 0,
+            top: 0,
+            child: Container(
+              key: ValueKey('pin-count-${group.length}'),
+              width: badge,
+              height: badge,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AppColors.primaryGold,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.2),
+              ),
+              child: Text(
+                '${group.length}',
+                style: TextStyle(
+                  color: AppColors.primaryNavy,
+                  fontSize: badge * 0.62,
+                  fontWeight: FontWeight.w800,
+                  height: 1,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final points = [for (final h in group) LatLng(h.latitude, h.longitude)];
+    final samePoint = points.every((p) => p == points.first);
+    final onTap = widget.onHouseholdTap;
+    void tap() {
+      if (!samePoint && widget.interactive) {
+        _controller.fitCamera(
+          CameraFit.coordinates(
+            coordinates: points,
+            padding: const EdgeInsets.all(48),
+            maxZoom: _maxZoom,
+          ),
+        );
+      } else if (onTap != null) {
+        onTap(group.first);
+      }
+    }
+
+    return Marker(
+      key: ValueKey('household-pin-group-${group.first.id}'),
+      point: points.first,
+      width: size + badge / 2,
+      height: size + badge / 2,
+      alignment: Alignment.center,
+      child: GestureDetector(onTap: tap, child: pin),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -293,10 +390,26 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
               ),
             ],
           ),
+        Builder(
+          builder: (context) {
+            final camera = MapCamera.of(context);
+            final groups = groupOverlappingPins(
+              _locatedHouseholds.toList(),
+              (h) => camera.projectAtZoom(LatLng(h.latitude, h.longitude)),
+              _pinSize * 0.8,
+            );
+            return MarkerLayer(
+              markers: [
+                for (final group in groups)
+                  group.length == 1
+                      ? _householdMarker(group.single)
+                      : _groupMarker(group),
+              ],
+            );
+          },
+        ),
         MarkerLayer(
           markers: [
-            for (final household in _locatedHouseholds)
-              _householdMarker(household),
             Marker(
               key: const ValueKey('center-pin'),
               point: _center,
