@@ -6,7 +6,6 @@ import 'package:gps_cielo/core/constants/app_colors.dart';
 import 'package:gps_cielo/core/constants/app_strings.dart';
 import 'package:gps_cielo/core/constants/app_typography.dart';
 import 'package:gps_cielo/core/services/location_service.dart';
-import 'package:gps_cielo/core/utils/prayer_day.dart';
 import 'package:gps_cielo/core/utils/system_ui_config.dart';
 import 'package:gps_cielo/features/auth/presentation/controllers/location_setup_controller.dart';
 import 'package:gps_cielo/shared/widgets/buttons/app_primary_button.dart';
@@ -344,50 +343,66 @@ class _GoalStep extends GetView<LocationSetupController> {
     return _StepLayout(
       title: 'How many neighbors a day?',
       subtitle:
-          'Pray for up to ${PrayerDay.dailyLimit} neighbors each day. When '
-          'you have prayed for all of them, a new round starts.',
+          'Choose a daily rhythm. When you have prayed for everyone, a new '
+          'round begins.',
       body: [
         Obx(() {
           final n = controller.spotHomes.value;
           if (n <= 0) return const SizedBox.shrink();
           return Padding(
-            padding: EdgeInsets.only(bottom: 16.h),
-            child: _CheckNote(
-              key: const ValueKey('spot-found-note'),
-              icon: Icons.check_circle_rounded,
-              iconColor: AppColors.success,
-              text:
-                  'We found $n ${n == 1 ? 'neighbor' : 'neighbors'} within '
-                  '150 m of your home.',
-            ),
+            padding: EdgeInsets.only(bottom: 22.h),
+            child: _NeighborsFoundCard(count: n),
           );
         }),
-        Obx(
-          () => OptionChips(
-            options: LocationSetupController.dailyGoals,
-            selected: controller.dailyGoal.value,
-            caption: 'a day',
-            keyPrefix: 'goal',
-            onSelected: controller.setDailyGoal,
-          ),
+        Text(
+          'YOUR DAILY GOAL',
+          style: AppTypography.label(
+            color: AppColors.textSecondary,
+            fontSize: 11.5.sp,
+            fontWeight: FontWeight.w800,
+          ).copyWith(letterSpacing: 1.1),
         ),
-        SizedBox(height: 14.h),
+        SizedBox(height: 10.h),
+        Obx(() {
+          final selected = controller.dailyGoal.value;
+          final homes = controller.spotHomes.value;
+          final goals = LocationSetupController.dailyGoals;
+          return Row(
+            children: [
+              for (var i = 0; i < goals.length; i++) ...[
+                if (i > 0) SizedBox(width: 12.w),
+                Expanded(
+                  child: _GoalCard(
+                    key: ValueKey('goal-${goals[i]}'),
+                    perDay: goals[i],
+                    homes: homes,
+                    pace: goals[i] == 1 ? 'Steady' : 'Faster',
+                    selected: selected == goals[i],
+                    onTap: () => controller.setDailyGoal(goals[i]),
+                  ),
+                ),
+              ],
+            ],
+          );
+        }),
+        SizedBox(height: 16.h),
         Obx(() {
           final text = roundLengthText(
             controller.spotHomes.value,
             controller.dailyGoal.value,
           );
-          return text == null
-              ? const SizedBox.shrink()
-              : GoalNote(key: const ValueKey('cycle-days'), text: text);
+          if (text == null) return const SizedBox.shrink();
+          return _SoftRow(
+            key: const ValueKey('cycle-days'),
+            icon: Icons.autorenew_rounded,
+            text: text,
+          );
         }),
-        SizedBox(height: 16.h),
-        Text(
-          'You can change your daily goal later in Profile.',
-          style: AppTypography.body(
-            color: AppColors.textMuted,
-            fontSize: 12.sp,
-          ),
+        SizedBox(height: 8.h),
+        const _SoftRow(
+          icon: Icons.tune_rounded,
+          text: 'You can change your daily goal anytime in Profile.',
+          muted: true,
         ),
       ],
       actions: [
@@ -401,6 +416,299 @@ class _GoalStep extends GetView<LocationSetupController> {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// "10 neighbors found within 150 m of your home" on a navy card.
+class _NeighborsFoundCard extends StatelessWidget {
+  const _NeighborsFoundCard({required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const ValueKey('spot-found-note'),
+      padding: EdgeInsets.all(18.r),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [AppColors.primaryNavy, AppColors.primaryNavyLight],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(20.r),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.primaryNavy.withValues(alpha: 0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 52.r,
+            height: 52.r,
+            decoration: BoxDecoration(
+              color: AppColors.primaryGold.withValues(alpha: 0.18),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.holiday_village_rounded,
+              color: AppColors.primaryGoldLight,
+              size: 26.r,
+            ),
+          ),
+          SizedBox(width: 14.w),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '$count ',
+                        style: AppTypography.heading(
+                          color: AppColors.textWhite,
+                          fontSize: 26.sp,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      TextSpan(
+                        text: count == 1 ? 'neighbor found' : 'neighbors found',
+                        style: AppTypography.label(
+                          color: AppColors.textWhite,
+                          fontSize: 15.sp,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                SizedBox(height: 2.h),
+                Text(
+                  'Within 150 m of your home',
+                  style: AppTypography.body(
+                    color: AppColors.textWhite.withValues(alpha: 0.75),
+                    fontSize: 12.5.sp,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Icon(
+            Icons.verified_rounded,
+            color: AppColors.primaryGoldLight,
+            size: 22.r,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A large selectable card: "1 / neighbor a day / Full round ≈ 10 days".
+class _GoalCard extends StatelessWidget {
+  const _GoalCard({
+    required this.perDay,
+    required this.homes,
+    required this.pace,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final int perDay;
+  final int homes;
+  final String pace;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final days = homes > 0 ? (homes / perDay).ceil() : null;
+    final accent = selected ? AppColors.primaryNavy : AppColors.textSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$perDay ${perDay == 1 ? 'neighbor' : 'neighbors'} a day',
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+          padding: EdgeInsets.fromLTRB(14.w, 14.h, 14.w, 14.h),
+          decoration: BoxDecoration(
+            color: selected ? const Color(0xFFF2F5FB) : AppColors.surface,
+            borderRadius: BorderRadius.circular(18.r),
+            border: Border.all(
+              color: selected ? AppColors.primaryNavy : AppColors.border,
+              width: selected ? 2 : 1,
+            ),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: AppColors.primaryNavy.withValues(alpha: 0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 6),
+                    ),
+                  ]
+                : const [],
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: 8.w,
+                        vertical: 3.h,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? AppColors.primaryGold.withValues(alpha: 0.18)
+                            : AppColors.inputSurface,
+                        borderRadius: BorderRadius.circular(20.r),
+                      ),
+                      child: Text(
+                        pace,
+                        style: AppTypography.label(
+                          color: selected
+                              ? AppColors.primaryGoldDark
+                              : AppColors.textSecondary,
+                          fontSize: 10.5.sp,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  SizedBox(width: 8.w),
+                  const Spacer(),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    width: 22.r,
+                    height: 22.r,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: selected
+                          ? AppColors.primaryNavy
+                          : Colors.transparent,
+                      border: Border.all(
+                        color: selected
+                            ? AppColors.primaryNavy
+                            : AppColors.border,
+                        width: 2,
+                      ),
+                    ),
+                    child: selected
+                        ? Icon(
+                            Icons.check_rounded,
+                            size: 14.r,
+                            color: Colors.white,
+                          )
+                        : null,
+                  ),
+                ],
+              ),
+              SizedBox(height: 12.h),
+              Text(
+                '$perDay',
+                style: AppTypography.heading(
+                  color: accent,
+                  fontSize: 36.sp,
+                  fontWeight: FontWeight.w800,
+                ).copyWith(height: 1),
+              ),
+              SizedBox(height: 4.h),
+              Text(
+                perDay == 1 ? 'neighbor a day' : 'neighbors a day',
+                style: AppTypography.label(
+                  color: AppColors.textPrimary,
+                  fontSize: 13.sp,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              if (days != null) ...[
+                SizedBox(height: 10.h),
+                Divider(height: 1, color: AppColors.border),
+                SizedBox(height: 10.h),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.event_repeat_rounded,
+                      size: 14.r,
+                      color: AppColors.textSecondary,
+                    ),
+                    SizedBox(width: 5.w),
+                    Expanded(
+                      child: Text(
+                        'Round in ~$days ${days == 1 ? 'day' : 'days'}',
+                        style: AppTypography.body(
+                          color: AppColors.textSecondary,
+                          fontSize: 11.5.sp,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A quiet icon + text line.
+class _SoftRow extends StatelessWidget {
+  const _SoftRow({
+    required this.icon,
+    required this.text,
+    this.muted = false,
+    super.key,
+  });
+
+  final IconData icon;
+  final String text;
+  final bool muted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
+      decoration: BoxDecoration(
+        color: muted ? Colors.transparent : AppColors.inputSurface,
+        borderRadius: BorderRadius.circular(12.r),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            icon,
+            size: 16.r,
+            color: muted ? AppColors.textMuted : AppColors.primaryNavy,
+          ),
+          SizedBox(width: 8.w),
+          Expanded(
+            child: Text(
+              text,
+              style: AppTypography.body(
+                color: muted ? AppColors.textMuted : AppColors.textPrimary,
+                fontSize: 12.5.sp,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -597,14 +905,12 @@ class _CheckNote extends StatelessWidget {
   const _CheckNote({
     required this.icon,
     required this.text,
-    this.iconColor = const Color(0xFF9A6B00),
     this.action,
     super.key,
   });
 
   final IconData icon;
   final String text;
-  final Color iconColor;
   final Widget? action;
 
   @override
@@ -619,7 +925,7 @@ class _CheckNote extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(icon, size: 18.r, color: iconColor),
+          Icon(icon, size: 18.r, color: const Color(0xFF9A6B00)),
           SizedBox(width: 8.w),
           Expanded(
             child: Text(

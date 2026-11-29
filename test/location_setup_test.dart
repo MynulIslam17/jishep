@@ -441,10 +441,10 @@ void main() {
       await frames(tester);
       expect(find.text('Step 2 of 2'), findsOneWidget);
       expect(find.text('How many neighbors a day?'), findsOneWidget);
-      expect(
-        find.text('We found 10 neighbors within 150 m of your home.'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const ValueKey('spot-found-note')), findsOneWidget);
+      expect(find.text('Within 150 m of your home'), findsOneWidget);
+      expect(find.text('Round in ~10 days'), findsOneWidget); // 1 a day
+      expect(find.text('Round in ~5 days'), findsOneWidget); // 2 a day
       expect(find.byKey(const ValueKey('goal-1')), findsOneWidget);
       expect(find.byKey(const ValueKey('goal-2')), findsOneWidget);
       expect(find.byKey(const ValueKey('goal-5')), findsNothing);
