@@ -274,24 +274,11 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
     super.dispose();
   }
 
-  /// Each home's number in the list next to the map (its position in
-  /// [HouseholdOsmMap.households], 1-based): the same numbers as the rows.
-  Map<String, String> get _numbers => {
-    for (var i = 0; i < widget.households.length; i++)
-      widget.households[i].id: '${i + 1}',
-  };
-
-  Marker _householdMarker(
-    HouseholdModel household, {
-    LatLng? at,
-    String? label,
-  }) {
+  Marker _householdMarker(HouseholdModel household, {LatLng? at}) {
     final size = _pinSize;
     final pin = HouseMarker(
       size: size,
       color: household.isPrayed ? prayedGreen : AppColors.primaryNavy,
-      // The home's number in the list (1-10), so map and list match.
-      label: label,
     );
     final onTap = widget.onHouseholdTap;
     return Marker(
@@ -360,13 +347,12 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
               ),
             ],
           ),
-        // One numbered pin per home at every zoom (overlapping pins fan
+        // One house pin per home at every zoom (overlapping pins fan
         // out), so the map always matches the homes found.
         Builder(
           builder: (context) {
             final camera = MapCamera.of(context);
             final homes = _locatedHouseholds.toList();
-            final numbers = _numbers;
             final spread = spreadPins({
               for (final h in homes)
                 h.id: camera.projectAtZoom(LatLng(h.latitude, h.longitude)),
@@ -377,7 +363,6 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
                   _householdMarker(
                     h,
                     at: camera.unprojectAtZoom(spread[h.id]!),
-                    label: numbers[h.id],
                   ),
               ],
             );
@@ -425,18 +410,10 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
 /// (navy to pray, green when prayed). The user's own home is the larger red
 /// house.
 class HouseMarker extends StatelessWidget {
-  const HouseMarker({
-    required this.size,
-    required this.color,
-    this.label,
-    super.key,
-  });
+  const HouseMarker({required this.size, required this.color, super.key});
 
   final double size;
   final Color color;
-
-  /// Shown instead of the house icon (the home's list number).
-  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -455,19 +432,7 @@ class HouseMarker extends StatelessWidget {
           ),
         ],
       ),
-      alignment: Alignment.center,
-      child: label == null
-          ? Icon(Icons.home_rounded, size: size * 0.66, color: Colors.white)
-          : Text(
-              label!,
-              maxLines: 1,
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: size * (label!.length > 1 ? 0.5 : 0.6),
-                fontWeight: FontWeight.w800,
-                height: 1,
-              ),
-            ),
+      child: Icon(Icons.home_rounded, size: size * 0.66, color: Colors.white),
     );
   }
 }
