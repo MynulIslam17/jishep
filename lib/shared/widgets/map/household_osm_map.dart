@@ -24,26 +24,58 @@ double searchCircleRadiusMeters(
   return math.max(_minCircleMeters, (farthest ?? 0) + 25);
 }
 
-/// Groups households whose pins would overlap on screen ([project] gives
-/// each one's screen position; closer than [minPixels] = one pin). Every
-/// household is in exactly one group, so the pins always add up to the
-/// homes found (two condos in one building = one pin marked "2").
-List<List<HouseholdModel>> groupOverlappingPins(
-  List<HouseholdModel> households,
-  Offset Function(HouseholdModel household) project,
-  double minPixels,
-) {
-  final groups = <({Offset at, List<HouseholdModel> homes})>[];
-  for (final h in households) {
-    final at = project(h);
-    final i = groups.indexWhere((g) => (g.at - at).distance < minPixels);
-    if (i < 0) {
-      groups.add((at: at, homes: [h]));
-    } else {
-      groups[i].homes.add(h);
+/// Screen positions for one pin per household, none hidden: pins closer
+/// than [minPixels] (homes in one building, or a few meters apart at this
+/// zoom) fan out in a small circle around their middle. Every household
+/// keeps exactly one pin at every zoom, so the pins always add up to the
+/// homes found. [at] maps each household id to its screen position.
+Map<String, Offset> spreadPins(Map<String, Offset> at, double minPixels) {
+  final ids = at.keys.toList();
+  // Groups of pins that touch, directly or through each other.
+  final parent = {for (final id in ids) id: id};
+  String root(String id) {
+    while (parent[id] != id) {
+      id = parent[id]!;
+    }
+    return id;
+  }
+
+  for (var i = 0; i < ids.length; i++) {
+    for (var j = i + 1; j < ids.length; j++) {
+      if ((at[ids[i]]! - at[ids[j]]!).distance < minPixels) {
+        parent[root(ids[j])] = root(ids[i]);
+      }
     }
   }
-  return [for (final g in groups) g.homes];
+  final groups = <String, List<String>>{};
+  for (final id in ids) {
+    groups.putIfAbsent(root(id), () => []).add(id);
+  }
+
+  final out = <String, Offset>{};
+  for (final group in groups.values) {
+    if (group.length == 1) {
+      out[group.single] = at[group.single]!;
+      continue;
+    }
+    var middle = Offset.zero;
+    for (final id in group) {
+      middle += at[id]!;
+    }
+    middle /= group.length.toDouble();
+    final n = group.length;
+    // Far enough apart that neighbouring pins on the circle do not touch.
+    final radius = math.max(
+      minPixels * 0.75,
+      minPixels / (2 * math.sin(math.pi / n)),
+    );
+    for (var k = 0; k < n; k++) {
+      final angle = -math.pi / 2 + 2 * math.pi * k / n;
+      out[group[k]] =
+          middle + Offset(math.cos(angle), math.sin(angle)) * radius;
+    }
+  }
+  return out;
 }
 
 /// The north, east, south and west edges of a circle.
@@ -242,16 +274,29 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
     super.dispose();
   }
 
-  Marker _householdMarker(HouseholdModel household) {
+  /// Each home's number in the list next to the map (its position in
+  /// [HouseholdOsmMap.households], 1-based): the same numbers as the rows.
+  Map<String, String> get _numbers => {
+    for (var i = 0; i < widget.households.length; i++)
+      widget.households[i].id: '${i + 1}',
+  };
+
+  Marker _householdMarker(
+    HouseholdModel household, {
+    LatLng? at,
+    String? label,
+  }) {
     final size = _pinSize;
     final pin = HouseMarker(
       size: size,
       color: household.isPrayed ? prayedGreen : AppColors.primaryNavy,
+      // The home's number in the list (1-10), so map and list match.
+      label: label,
     );
     final onTap = widget.onHouseholdTap;
     return Marker(
       key: ValueKey('household-pin-${household.id}'),
-      point: LatLng(household.latitude, household.longitude),
+      point: at ?? LatLng(household.latitude, household.longitude),
       width: size,
       height: size,
       // The house sits on the home's point.
@@ -259,81 +304,6 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
       child: onTap == null
           ? pin
           : GestureDetector(onTap: () => onTap(household), child: pin),
-    );
-  }
-
-  /// One pin for homes too close to tell apart, with how many ("2").
-  /// Tapping zooms in to separate them; homes at the very same point (one
-  /// building) open the first one.
-  Marker _groupMarker(List<HouseholdModel> group) {
-    final size = _pinSize;
-    final allPrayed = group.every((h) => h.isPrayed);
-    final badge = math.max(14.0, size * 0.6);
-    final pin = SizedBox(
-      width: size + badge / 2,
-      height: size + badge / 2,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned(
-            left: 0,
-            bottom: 0,
-            child: HouseMarker(
-              size: size,
-              color: allPrayed ? prayedGreen : AppColors.primaryNavy,
-            ),
-          ),
-          Positioned(
-            right: 0,
-            top: 0,
-            child: Container(
-              key: ValueKey('pin-count-${group.length}'),
-              width: badge,
-              height: badge,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: AppColors.primaryGold,
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 1.2),
-              ),
-              child: Text(
-                '${group.length}',
-                style: TextStyle(
-                  color: AppColors.primaryNavy,
-                  fontSize: badge * 0.62,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    final points = [for (final h in group) LatLng(h.latitude, h.longitude)];
-    final samePoint = points.every((p) => p == points.first);
-    final onTap = widget.onHouseholdTap;
-    void tap() {
-      if (!samePoint && widget.interactive) {
-        _controller.fitCamera(
-          CameraFit.coordinates(
-            coordinates: points,
-            padding: const EdgeInsets.all(48),
-            maxZoom: _maxZoom,
-          ),
-        );
-      } else if (onTap != null) {
-        onTap(group.first);
-      }
-    }
-
-    return Marker(
-      key: ValueKey('household-pin-group-${group.first.id}'),
-      point: points.first,
-      width: size + badge / 2,
-      height: size + badge / 2,
-      alignment: Alignment.center,
-      child: GestureDetector(onTap: tap, child: pin),
     );
   }
 
@@ -390,20 +360,25 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
               ),
             ],
           ),
+        // One numbered pin per home at every zoom (overlapping pins fan
+        // out), so the map always matches the homes found.
         Builder(
           builder: (context) {
             final camera = MapCamera.of(context);
-            final groups = groupOverlappingPins(
-              _locatedHouseholds.toList(),
-              (h) => camera.projectAtZoom(LatLng(h.latitude, h.longitude)),
-              _pinSize * 0.8,
-            );
+            final homes = _locatedHouseholds.toList();
+            final numbers = _numbers;
+            final spread = spreadPins({
+              for (final h in homes)
+                h.id: camera.projectAtZoom(LatLng(h.latitude, h.longitude)),
+            }, _pinSize * 1.05);
             return MarkerLayer(
               markers: [
-                for (final group in groups)
-                  group.length == 1
-                      ? _householdMarker(group.single)
-                      : _groupMarker(group),
+                for (final h in homes)
+                  _householdMarker(
+                    h,
+                    at: camera.unprojectAtZoom(spread[h.id]!),
+                    label: numbers[h.id],
+                  ),
               ],
             );
           },
@@ -450,10 +425,18 @@ class _HouseholdOsmMapState extends State<HouseholdOsmMap> {
 /// (navy to pray, green when prayed). The user's own home is the larger red
 /// house.
 class HouseMarker extends StatelessWidget {
-  const HouseMarker({required this.size, required this.color, super.key});
+  const HouseMarker({
+    required this.size,
+    required this.color,
+    this.label,
+    super.key,
+  });
 
   final double size;
   final Color color;
+
+  /// Shown instead of the house icon (the home's list number).
+  final String? label;
 
   @override
   Widget build(BuildContext context) {
@@ -472,7 +455,19 @@ class HouseMarker extends StatelessWidget {
           ),
         ],
       ),
-      child: Icon(Icons.home_rounded, size: size * 0.66, color: Colors.white),
+      alignment: Alignment.center,
+      child: label == null
+          ? Icon(Icons.home_rounded, size: size * 0.66, color: Colors.white)
+          : Text(
+              label!,
+              maxLines: 1,
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: size * (label!.length > 1 ? 0.5 : 0.6),
+                fontWeight: FontWeight.w800,
+                height: 1,
+              ),
+            ),
     );
   }
 }

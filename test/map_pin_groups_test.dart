@@ -1,6 +1,5 @@
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:gps_cielo/core/models/household_model.dart';
 import 'package:gps_cielo/shared/widgets/map/household_osm_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -20,50 +19,40 @@ const _points = [
 ];
 
 void main() {
-  final homes = [
-    for (var i = 0; i < _points.length; i++)
-      HouseholdModel(
-        id: 'h$i',
-        number: i + 1,
-        address: '$i TEST ST',
-        latitude: _points[i].$1,
-        longitude: _points[i].$2,
-      ),
-  ];
   const crs = Epsg3857();
-  List<List<HouseholdModel>> groupsAt(double zoom) => groupOverlappingPins(
-    homes,
-    (h) => crs.latLngToOffset(LatLng(h.latitude, h.longitude), zoom),
-    15.4, // the Home card's pin (22 * 0.7) * 0.8
-  );
+  const pin = 22 * 0.7 * 1.05; // the Home card's pin spacing
+  Map<String, Offset> spreadAt(double zoom) => spreadPins({
+    for (var i = 0; i < _points.length; i++)
+      'h$i': crs.latLngToOffset(LatLng(_points[i].$1, _points[i].$2), zoom),
+  }, pin);
 
-  test('pins always add up to the 10 homes found, at every zoom', () {
-    for (final zoom in [14.0, 16.0, 17.0, 18.0, 19.0]) {
-      final groups = groupsAt(zoom);
-      expect(
-        groups.fold<int>(0, (n, g) => n + g.length),
-        10,
-        reason: 'zoom $zoom',
-      );
-      final ids = {for (final g in groups) ...g.map((h) => h.id)};
-      expect(ids, hasLength(10), reason: 'zoom $zoom: each home once');
+  test('exactly one pin per home at every zoom (10 homes = 10 pins)', () {
+    for (final zoom in [13.0, 15.0, 16.0, 17.0, 18.0, 19.0]) {
+      final spread = spreadAt(zoom);
+      expect(spread.length, 10, reason: 'zoom $zoom');
+      expect(spread.keys.toSet(), {for (var i = 0; i < 10; i++) 'h$i'});
     }
   });
 
-  test('overlapping homes become one numbered pin; zooming in splits them', () {
-    expect(groupsAt(16).length, lessThan(10));
-    // The two condos at one point stay together even at the closest zoom.
-    final close = groupsAt(19);
-    expect(
-      close.any((g) => g.map((h) => h.id).toSet().containsAll(['h6', 'h7'])),
-      isTrue,
-    );
-    expect(close.length, greaterThan(groupsAt(16).length));
+  test('no pin hides another, even the two condos at one point', () {
+    for (final zoom in [15.0, 17.0, 19.0]) {
+      final spread = spreadAt(zoom).values.toList();
+      for (var i = 0; i < spread.length; i++) {
+        for (var j = i + 1; j < spread.length; j++) {
+          expect(
+            (spread[i] - spread[j]).distance,
+            greaterThan(pin * 0.7),
+            reason: 'zoom $zoom: pins $i and $j',
+          );
+        }
+      }
+    }
   });
 
-  test('homes far apart are separate pins', () {
-    final groups = groupsAt(19);
-    final turk = groups.firstWhere((g) => g.any((h) => h.id == 'h9'));
-    expect(turk.length, 1);
+  test('a pin with room around it stays exactly on its home', () {
+    final zoom = 19.0;
+    final spread = spreadAt(zoom);
+    final turk = crs.latLngToOffset(LatLng(_points[9].$1, _points[9].$2), zoom);
+    expect(spread['h9'], turk);
   });
 }
