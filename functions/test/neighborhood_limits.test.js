@@ -19,7 +19,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'discovery_jobs']) {
+  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });
@@ -117,23 +117,23 @@ test('a home at 160 m is never returned nor looked up; one at 140 m is', async (
   assert.deepEqual(cached.records.map((x) => x.id), [near.id]);
 });
 
-test('only 4 eligible homes within 150 m: exactly 4, complete, no padding, no duplicates', async () => {
+test('only 5 eligible homes within 150 m: exactly 5, complete, no padding, no duplicates', async () => {
   await setHome();
   const records = [
     at(1, 20), at(2, 50), at(3, 90), at(4, 130),
     at(1, 20), // the same address listed twice
     at(5, 60, { suite: 'APT 2' }), // a unit: skipped
-    at(6, 100, { units: 8 }), // a multi-unit building: skipped
+    at(6, 100, { units: 8 }), // a multi-unit building: one neighbor
     at(7, 200), at(8, 400), at(9, 800), // beyond 150 m
   ];
   const prop = property();
   const r = await ask({ reverse: reverseWith(records), property: prop });
   const ids = r.records.map((x) => x.id);
-  assert.deepEqual(ids, ['mel:6001', 'mel:6002', 'mel:6003', 'mel:6004']);
+  assert.deepEqual(ids, ['mel:6001', 'mel:6002', 'mel:6003', 'mel:6006', 'mel:6004']);
   assert.equal(new Set(ids).size, ids.length);
   assert.equal(r.completeness, 'complete');
   assert.equal(r.coverage, 'partial'); // fewer than 10 exist: shown as they are
-  assert.deepEqual(maksOf(prop).sort(), ['6001', '6002', '6003', '6004']);
+  assert.deepEqual(maksOf(prop).sort(), ['6001', '6002', '6003', '6004', '6006']);
   // Asked again: the same 4, free.
   const again = await ask({ reverse: never(), property: never() });
   assert.deepEqual(again.records.map((x) => x.id), ids);
@@ -227,37 +227,6 @@ const notHome = (kind) => counted(async () => kind === 'not_found' ? { status: '
   ...body('x'), Records: [{ ...body('x').Records[0], PropertyUseInfo: { PropertyUseGroup: 'Commercial', PropertyUseStandardized: '200' } }],
 }, { includeOwner: true }));
 
-test('dead area: the nearest 6 addresses are not homes -> stop at 6 lookups (114 credits), "empty", reopening is free', async () => {
-  await setHome();
-  const records = Array.from({ length: 30 }, (_, i) => at(i + 1, 3 + i * 2));
-  const prop = notHome('not_found');
-  const r = await ask({ reverse: reverseWith(records), property: prop });
-  assert.equal(prop.calls.length, 6);
-  assert.equal(r.credits, 30 * 2 + 6 * 9);
-  assert.equal(r.records.length, 0);
-  assert.equal(r.completeness, 'empty');
-  // Closing and reopening the app: no scan, no lookups, still "empty".
-  for (let i = 0; i < 3; i++) {
-    const again = await ask({ reverse: never(), property: never() });
-    assert.equal(again.completeness, 'empty');
-    assert.equal(again.credits || 0, 0);
-  }
-});
-
-test('dead area stored by the old code (20 of 30 resolved, 0 homes) is "empty": nothing more is bought', async () => {
-  await setHome();
-  const records = Array.from({ length: 30 }, (_, i) => at(i + 1, 3 + i * 2));
-  await seed(records, { recs: 30, miles: 150 / 1609.344, named: false });
-  for (const c of records.slice(0, 20)) {
-    await db.collection('owner_properties').doc(c.id).set(cache.propertyDoc({
-      candidate: c, status: 'non_residential', property: null, classification: null, now: NOW, days: 365,
-    }));
-  }
-  const r = await ask({ reverse: never(), property: never() });
-  assert.equal(r.completeness, 'empty');
-  assert.equal(r.records.length, 0);
-});
-
 test('a mixed block: a shop first, then houses -> keeps looking up and finds the homes', async () => {
   await setHome();
   const records = Array.from({ length: 30 }, (_, i) => at(i + 1, 3 + i * 2));
@@ -292,11 +261,12 @@ test('spot check: houses found -> counts only (no names), stored for the home sc
   assert.equal(home.credits, 0);
 });
 
-test('spot check: no houses within 150 m -> "no_homes" (never saved by the app), at most 114 credits', async () => {
-  const r = await check({ reverse: reverseWith(houses()), property: notHome('not_found') });
+test('spot check: every address within 150 m checked, none a home -> "no_homes"', async () => {
+  const few = houses().slice(0, 8); // an uncapped scan: the whole 150 m disc is known
+  const r = await check({ reverse: reverseWith(few), property: notHome('not_found') });
   assert.equal(r.status, 'no_homes');
   assert.equal(r.homes, 0);
-  assert.ok(r.credits <= 114, String(r.credits));
+  assert.equal(r.credits, 8 * 2 + 8 * 9);
   // Checking the same spot again is free and gives the same answer.
   const again = await check({ reverse: never(), property: never() });
   assert.equal(again.status, 'no_homes');
@@ -351,4 +321,165 @@ test('spot check: location is chosen at signup only (a saved home far away -> re
   // The saved spot itself may still be checked.
   const r = await check({ reverse: reverseWith(houses()), property: property() });
   assert.equal(r.status, 'homes');
+});
+
+// ---------------------------------------------------------------------------
+// 2026-11-29: no early stop; street prioritization; apartments; 365-day
+// "searched" record. Addresses below are the real 126 Clement St scan
+// (production, distances in meters); Melissa answers are recorded/simulated.
+const CLEMENT = [
+  [1, '126 CLEMENT ST'], [7, '132 CLEMENT ST'], [8, '124 CLEMENT ST'], [8, '130 CLEMENT ST'],
+  [8, '134 CLEMENT ST'], [15, '116 CLEMENT ST'], [15, '114 CLEMENT ST'], [25, '148 CLEMENT ST'],
+  [26, '279 2ND AVE'], [26, '277 2ND AVE'], [28, '287 2ND AVE'], [28, '289 2ND AVE'], [28, '291 2ND AVE'],
+  [28, '293 2ND AVE'], [30, '285 2ND AVE'], [30, '283 2ND AVE'], [31, '273 2ND AVE'], [31, '273A 2ND AVE'],
+  [32, '152 CLEMENT ST'], [32, '150 CLEMENT ST'], [33, '269 2ND AVE'], [36, '272 3RD AVE'], [36, '270 3RD AVE'],
+  [37, '271B 2ND AVE'], [37, '271 2ND AVE'], [37, '271A 2ND AVE'], [44, '264 3RD AVE'], [44, '267 2ND AVE'],
+  [44, '267A 2ND AVE'], [47, '292 3RD AVE'],
+].map(([m, line], i) => at(i + 1, m, { line, city: 'San Francisco', zip: '94118' }));
+const useBody = (mak, use, group, apn = `APN-${mak}`) => ({
+  ...body(mak),
+  Records: [{ ...body(mak).Records[0], Parcel: { FIPSCode: '06075', UnformattedAPN: apn },
+    PropertyUseInfo: { YearBuilt: '1925', PropertyUseGroup: group, PropertyUseStandardized: use } }],
+});
+/** Clement St storefronts are commercial (or unknown to Melissa); the
+ *  side streets are houses. */
+const clementMelissa = () => counted(async (a, _k, o) => {
+  const line = CLEMENT.find((c) => c.mak === a.mak).line;
+  if (/CLEMENT/.test(line)) {
+    return Number(a.mak) % 2 ? { status: 'not_found' } : parsePropertyResponse(useBody(a.mak, '200', 'Commercial'), o);
+  }
+  return parsePropertyResponse(useBody(a.mak, '385', 'Residential'), o);
+});
+const storeAs = (c, status) => db.collection('owner_properties').doc(c.id).set(cache.propertyDoc({
+  candidate: c, status, property: null, classification: null, now: NOW, days: 365,
+}));
+
+test('Clement St: no stop after 6 non-homes; side streets are tried before more storefronts; 10 homes', async () => {
+  await setHome();
+  // Production state: the scan and the 6 nearest storefronts already bought.
+  await seed(CLEMENT, { recs: 30, miles: 150 / 1609.344, named: false });
+  for (const c of CLEMENT.slice(0, 6)) await storeAs(c, c.line === '126 CLEMENT ST' || c.line === '132 CLEMENT ST' ? 'non_residential' : 'not_found');
+  const prop = clementMelissa();
+  const r = await ask({ reverse: never(), property: prop });
+  assert.equal(r.records.length, 10);
+  assert.ok(r.records.every((x) => !/CLEMENT/.test(x.line)));
+  const bought = maksOf(prop).map((m) => CLEMENT.find((c) => c.mak === m).line);
+  // The 6 cached storefronts are never bought again, and the remaining
+  // Clement St storefronts wait behind 2nd / 3rd Ave.
+  assert.ok(!bought.some((l) => ['126 CLEMENT ST', '132 CLEMENT ST', '124 CLEMENT ST', '116 CLEMENT ST'].includes(l)));
+  assert.ok(!bought.some((l) => /CLEMENT/.test(l)), bought.join(' | '));
+  assert.equal(r.credits, bought.length * 9);
+  assert.ok(bought.length <= 12);
+  // Reopening: 0 credits.
+  const again = await ask({ reverse: never(), property: never() });
+  assert.equal(again.records.length, 10);
+  assert.equal(again.credits, 0);
+});
+
+test('Union Square: 20 lookups, 0 homes, addresses left -> "unconfirmed", 240 credits, cached 365 days', async () => {
+  const shops = CLEMENT.map((c) => ({ ...c, line: c.line.replace(/\S+ (ST|AVE)$/, 'POST ST') }));
+  const prop = notHome('commercial');
+  const r = await check({ reverse: reverseWith(shops), property: prop });
+  assert.equal(r.status, 'unconfirmed');
+  assert.equal(r.homes, 0);
+  assert.equal(prop.calls.length, 20); // the per-search maximum
+  assert.equal(r.credits, 30 * 2 + 20 * 9); // = 240
+  const searched = (await db.collection('owner_searches').get()).docs;
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0].get('expiresAt').toMillis(), NOW.getTime() + 365 * 864e5);
+  // Reopening (same day or 364 days later): free, still "unconfirmed".
+  for (const days of [0, 364]) {
+    const again = await check({ now: new Date(NOW.getTime() + days * 864e5), reverse: never(), property: never() });
+    assert.equal(again.status, 'unconfirmed');
+    assert.equal(again.credits, 0);
+  }
+  // The home screen agrees (never "no homes").
+  await db.doc('users/newbie').set(HOME);
+  const home = await discoverOwners({ db, uid: 'newbie', key: 'k', now: NOW, config: ON, verified: true,
+    appVerified: true, data: {}, reverse: never(), property: never() });
+  assert.equal(home.completeness, 'incomplete');
+});
+
+test('after the searched record expires, only never-checked addresses are bought', async () => {
+  const shops = CLEMENT.map((c) => ({ ...c, line: c.line.replace(/\S+ (ST|AVE)$/, 'POST ST') }));
+  const cfg = { ...ON, searchCacheDays: 30 };
+  const first = notHome('commercial');
+  await check({ config: cfg, reverse: reverseWith(shops), property: first });
+  const later = notHome('commercial');
+  const r = await check({ config: cfg, now: new Date(NOW.getTime() + 31 * 864e5), reverse: never(), property: later });
+  // The never-checked addresses inside the proven radius (9: the 30th
+  // address marks the scan's edge), none of the first 20 again.
+  assert.equal(later.calls.length, 9);
+  assert.ok(maksOf(later).every((m) => !maksOf(first).includes(m)));
+  // A capped scan never proves the whole 150 m: still "couldn't confirm".
+  assert.equal(r.status, 'unconfirmed');
+});
+
+test('1-9 homes after 20 lookups: shown, signup may continue, reopening free', async () => {
+  const mixed = CLEMENT.map((c, i) => ({ ...c, line: i % 6 === 5 ? `${10 + i} OAK ST` : c.line.replace(/\S+ (ST|AVE)$/, 'POST ST') }));
+  const prop = counted(async (a, k, o) => (/OAK/.test(mixed.find((c) => c.mak === a.mak).line)
+    ? parsePropertyResponse(useBody(a.mak, '385', 'Residential'), o) : { status: 'not_found' }));
+  const r = await check({ reverse: reverseWith(mixed), property: prop });
+  assert.equal(r.status, 'homes');
+  assert.ok(r.homes >= 1 && r.homes <= 9, String(r.homes));
+  assert.ok(prop.calls.length <= 20);
+  const again = await check({ reverse: never(), property: never() });
+  assert.equal(again.status, 'homes');
+  assert.equal(again.credits, 0);
+});
+
+test('lookup errors (network): never recorded as searched; the next request may retry', async () => {
+  const failing = counted(async () => ({ status: 'error', error: 'network' }));
+  const r = await check({ reverse: reverseWith(houses()), property: failing });
+  assert.equal(r.status, 'incomplete');
+  assert.equal((await db.collection('owner_searches').get()).size, 0);
+  const ok = await check({ reverse: never(), property: property() });
+  assert.equal(ok.status, 'homes');
+});
+
+test('apartment building = one neighbor "residents" (no landlord); hotels, shops, offices excluded', async () => {
+  await setHome();
+  const recs = [at(1, 10), at(2, 20), at(3, 30), at(4, 40), at(5, 50)];
+  const prop = counted(async (a, _k, o) => {
+    switch (a.mak) {
+      case '6001': return parsePropertyResponse(useBody('6001', '360', 'Multi-Unit/Multi-Family Residential', 'APN-APT'), o);
+      case '6002': return parsePropertyResponse(useBody('6002', '360', 'Multi-Unit/Multi-Family Residential', 'APN-APT'), o); // same building
+      case '6003': return parsePropertyResponse(useBody('6003', '250', 'Commercial'), o); // hotel
+      case '6004': return parsePropertyResponse(useBody('6004', '170', 'Commercial'), o); // office / shop
+      default: return parsePropertyResponse(useBody(a.mak, '385', 'Residential'), o);
+    }
+  });
+  const r = await ask({ reverse: reverseWith(recs), property: prop });
+  assert.deepEqual(r.records.map((x) => x.id), ['mel:6001', 'mel:6005']);
+  assert.equal(r.records[0].residents, true);
+  assert.equal(r.records[0].owner, null);
+  assert.ok(!JSON.stringify(r.records[0]).includes('OWNER 6001'));
+});
+
+test('reusing a stored scan: up to 20 lookups (not an estimate of 12) until 10 homes', async () => {
+  await setHome();
+  // 30 stored addresses; only every third one is a home.
+  const recs = Array.from({ length: 30 }, (_, i) => at(i + 1, 3 + i * 1.5, { line: `${100 + i} ELM ST` }));
+  await seed(recs, { recs: 30, miles: 150 / 1609.344, named: false });
+  const prop = counted(async (a, _k, o) => (Number(a.mak) % 3 === 0
+    ? parsePropertyResponse(useBody(a.mak, '385', 'Residential'), o) : { status: 'not_found' }));
+  const r = await ask({ reverse: never(), property: prop });
+  assert.ok(prop.calls.length > 12, String(prop.calls.length));
+  assert.ok(prop.calls.length <= 20);
+  assert.ok(r.credits <= 240);
+});
+
+test('a street that has homes is not demoted by a few non-homes', async () => {
+  await setHome();
+  // Nearest first: 1 A ST is a home, then 2 non-homes on A ST; B ST is farther.
+  const recs = [
+    at(1, 5, { line: '1 A ST' }), at(2, 6, { line: '3 A ST' }), at(3, 7, { line: '5 A ST' }),
+    at(4, 8, { line: '7 A ST' }), at(5, 40, { line: '2 B ST' }),
+  ];
+  const prop = counted(async (a, _k, o) => (['6002', '6003'].includes(a.mak)
+    ? { status: 'not_found' } : parsePropertyResponse(useBody(a.mak, '385', 'Residential'), o)));
+  const r = await ask({ data: { target: 2 }, config: { ...ON, concurrency: 1 }, reverse: reverseWith(recs), property: prop });
+  // A ST has a home, so it keeps its place: 7 A ST before 2 B ST.
+  assert.deepEqual(maksOf(prop), ['6001', '6002', '6003', '6004']);
+  assert.equal(r.records.length, 2);
 });

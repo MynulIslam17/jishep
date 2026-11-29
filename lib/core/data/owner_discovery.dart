@@ -117,7 +117,14 @@ class OwnerDiscoveryService {
     final id = r['id']?.toString() ?? '';
     final line = r['line']?.toString().trim() ?? '';
     final owner = r['owner'];
-    final name = owner is Map ? owner['name']?.toString().trim() ?? '' : '';
+    // An apartment building: one neighbor, its residents (the landlord's
+    // name is never sent or shown).
+    final residents = r['residents'] == true;
+    final name = residents
+        ? 'Residents of $line'
+        : owner is Map
+        ? owner['name']?.toString().trim() ?? ''
+        : '';
     final second = owner is Map
         ? owner['secondName']?.toString().trim() ?? ''
         : '';
@@ -171,6 +178,7 @@ class OwnerDiscoveryService {
     'owner_cache_disabled',
     'unknown',
     'expired',
+    'incomplete',
     'outside_us',
     // Blueprint 2026-11-24 (server-side location + paid-discovery gates).
     'location_not_authorized',
@@ -205,6 +213,9 @@ class OwnerDiscoveryService {
     'unknown' => 'Property owner records are not available for this area yet.',
     'expired' => 'Stored property owner records for this area have expired.',
     'empty' => 'No homes with a recorded property owner were found here.',
+    'incomplete' =>
+      "We couldn't confirm neighbors at this address. Please try another "
+          'nearby home address.',
     'partial' ||
     'legacy' ||
     'complete' => 'No stored property owner records near this point yet.',

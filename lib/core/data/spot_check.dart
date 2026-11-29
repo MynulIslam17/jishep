@@ -10,8 +10,9 @@ class SpotCheckResult {
     this.reason,
   });
 
-  /// `homes`, `no_homes`, `incomplete` (retry), `pending` (someone else is
-  /// looking this area up) or `limited` (see [reason]).
+  /// `homes`, `no_homes`, `unconfirmed` (searched to its limits without a
+  /// home), `incomplete` (retry), `pending` (someone else is looking this
+  /// area up) or `limited` (see [reason]).
   final String status;
 
   /// Eligible houses (recorded owner) within 150 m, at most 10.

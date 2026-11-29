@@ -24,7 +24,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'discovery_jobs']) {
+  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });
@@ -123,9 +123,9 @@ test('keeps only same-address residential parcels with an owner; stores every an
     address(5), // parcel not found
     address(6), // same parcel as #1
     address(7), // condo, named
-    address(8), // apartment building
+    address(8), // apartment building: one neighbor, "Residents of ..."
     address(9, { suite: 'APT 2' }), // unit: skipped before any lookup
-    address(10, { units: 12 }), // multi-unit building: skipped
+    address(10, { units: 12 }), // multi-unit building address: looked up
     address(11, { mak: null }), // no key: matched by house number + ZIP
     address(12), // lookup error (network): not charged, not stored
   ];
@@ -144,7 +144,12 @@ test('keeps only same-address residential parcels with an owner; stores every an
   const reverse = reverseWith(records);
   const r = await run({ reverse, property: prop });
 
-  assert.deepEqual(r.records.map((x) => x.id), ['mel:5001', 'mel:5007', 'mel:5011']);
+  assert.deepEqual(r.records.map((x) => x.id), ['mel:5001', 'mel:5007', 'mel:5008', 'mel:5010', 'mel:5011']);
+  // The apartment building: residents, never the landlord's name.
+  const apt = r.records.find((x) => x.id === 'mel:5008');
+  assert.equal(apt.residents, true);
+  assert.equal(apt.owner, null);
+  assert.equal(apt.classification.kind, 'multi_family');
   assert.equal(r.records[0].owner.name, 'OWNER 5001 TEST');
   assert.equal(r.records[0].distanceMeters, 10);
   assert.equal(r.records[0].classification.label, 'Single Family Residential');
@@ -154,8 +159,8 @@ test('keeps only same-address residential parcels with an owner; stores every an
   assert.equal(reverse.calls[0].apartments, false);
   const s = r.stats;
   assert.equal(s.addressesFound, 12);
-  assert.equal(s.unitsSkipped, 2);
-  assert.equal(s.lookups, 10);
+  assert.equal(s.unitsSkipped, 1);
+  assert.equal(s.lookups, 11);
   assert.equal(s.nonResidential, 1);
   assert.equal(s.noOwner, 1);
   assert.equal(s.mismatch, 1);
@@ -163,14 +168,14 @@ test('keeps only same-address residential parcels with an owner; stores every an
   assert.equal(s.duplicateParcel, 1);
   assert.equal(s.multiFamily, 1);
   assert.equal(s.errors, 1);
-  assert.equal(s.named, 3);
-  // 12 addresses x 2 + 9 charged lookups x 9 (the network error is free).
-  assert.equal(r.credits, 12 * 2 + 9 * 9);
+  assert.equal(s.named, 5);
+  // 12 addresses x 2 + 10 charged lookups x 9 (the network error is free).
+  assert.equal(r.credits, 12 * 2 + 10 * 9);
   assert.equal((await usage()).ownerCredits, r.credits);
   assert.equal((await db.doc(`melissa_usage/month-2026-11`).get()).get('ownerCredits'), r.credits);
   // One scan, one document per answered address (exclusions without owner data).
   const props = await db.collection('users/alice/owner_properties').get();
-  assert.equal(props.size, 9);
+  assert.equal(props.size, 10);
   const excluded = props.docs.filter((d) => d.get('status') !== 'named');
   assert.ok(excluded.every((d) => d.get('owner') === null));
   assert.equal((await db.collection('users/alice/owner_scans').get()).size, 1);
@@ -179,7 +184,7 @@ test('keeps only same-address residential parcels with an owner; stores every an
   assert.equal(again.credits, 9);
   assert.equal(again.stats.lookups, 1);
   assert.equal(again.completeness, 'complete'); // whole 150 m disc resolved
-  assert.equal(again.records.length, 4);
+  assert.equal(again.records.length, 6); // + #12, now looked up
 });
 
 test('stops looking up once the target is reached; nearest first; provably complete', async () => {

@@ -231,6 +231,13 @@ class _AddressStep extends GetView<LocationSetupController> {
               text: LocationSetupController.noNeighborsMessage,
             );
           }
+          if (status == SpotStatus.unconfirmed) {
+            return const _CheckNote(
+              key: ValueKey('spot-unconfirmed-note'),
+              icon: Icons.home_work_outlined,
+              text: LocationSetupController.unconfirmedMessage,
+            );
+          }
           if (l != null &&
               !LocationSetupController.inUs(l.latitude, l.longitude)) {
             return const _CheckNote(

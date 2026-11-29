@@ -49,6 +49,9 @@ class LocationSetupController extends GetxController {
   static const String noNeighborsMessage =
       'No nearby neighbors found within 150 meters. Please select another '
       'home address.';
+  static const String unconfirmedMessage =
+      "We couldn't confirm neighbors at this address. Please try another "
+      'nearby home address.';
   static const String notDetailedMessage =
       'Please choose your full home address with the house number and '
       'street. A city, ZIP code or street name is not enough.';
@@ -262,6 +265,14 @@ class LocationSetupController extends GetxController {
       case 'no_homes':
         spotStatus.value = SpotStatus.noHomes;
         SnackbarService.showError('No nearby neighbors', noNeighborsMessage);
+      case 'unconfirmed':
+        // Searched to its limits without a home: blocked, but never
+        // called "no homes".
+        spotStatus.value = SpotStatus.unconfirmed;
+        SnackbarService.showError(
+          'Neighbors not confirmed',
+          unconfirmedMessage,
+        );
       case 'limited' when r.reason == 'user_daily_limit':
         spotStatus.value = SpotStatus.limit;
         Get.dialog<void>(
@@ -377,6 +388,9 @@ enum SpotStatus {
 
   /// No eligible house within 150 m.
   noHomes,
+
+  /// Searched to its limits (20 lookups) without finding a home.
+  unconfirmed,
 
   /// Network, server or Melissa problem: retry (never "no homes").
   retry,

@@ -88,7 +88,7 @@ test('account deletion removes all per-user data, counters and locks; shared dat
   const u = db.doc('users/zed');
   await u.set({ fullName: 'Z' });
   for (const c of ['household_status', 'prayer_log', 'prayer_rounds', 'enrichment', 'gap_areas',
-    'owner_areas', 'owner_scans', 'owner_properties']) {
+    'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches']) {
     await u.collection(c).doc('x').set({ a: 1 });
   }
   await db.doc('melissa_usage/2026-11-22/users/zed').set({ ownerDiscoveries: 1 });

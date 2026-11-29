@@ -29,7 +29,7 @@ before(() => {
 });
 beforeEach(async () => {
   for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans',
-    'owner_properties', 'discovery_jobs']) {
+    'owner_properties', 'owner_searches', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });

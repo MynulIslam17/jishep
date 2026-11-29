@@ -122,8 +122,15 @@ function scopeOf(db, { shared, uid }) {
     id: shared ? 'shared' : `u_${uid}`,
     scans: base.collection('owner_scans'),
     properties: base.collection('owner_properties'),
+    // One full paid search per point: kept 365 days so reopening an area
+    // whose search used up its lookups never buys more (owners.js).
+    searches: base.collection('owner_searches'),
   };
 }
+
+/** "126 CLEMENT ST" -> "CLEMENT ST" (street prioritization). */
+const streetOf = (line) => String(line || '').toUpperCase().replace(/^\s*\d+[A-Z]?(-\d+)?\s+/, '').trim();
+const MULTI_FAMILY = 'multi_family';
 
 /** Deterministic scan id: same center (≈11 m) + same options = same document. */
 const scanIdFor = (lat, lon, opts) => `${lat.toFixed(4)}_${lon.toFixed(4)}_${opts}`;
@@ -248,9 +255,8 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   const unresolved = [];
   const parcels = new Set();
   let firstUnresolved = Infinity;
-  // Resolved addresses nearer than every unresolved one (lookups go
-  // nearest first, so these are the area's nearest addresses).
-  let leadingResolved = 0;
+  // Non-home results per street (street prioritization in owners.js).
+  const badStreets = {};
   const CHUNK = 60;
   let i = 0;
   while (i < all.length && named.length < target) {
@@ -273,8 +279,15 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
         continue;
       }
       stats.resolved++;
-      if (firstUnresolved === Infinity) leadingResolved++;
-      if (p.status !== NAMED || !p.owner || !p.owner.name) { stats.excluded++; continue; }
+      // Apartment buildings: one neighbor each ("Residents of ..."), no
+      // owner name needed (the landlord is never shown).
+      const residents = p.status === MULTI_FAMILY && cfg.includeMultiFamily;
+      if (!residents && (p.status !== NAMED || !p.owner || !p.owner.name)) {
+        stats.excluded++;
+        const street = streetOf(c.line);
+        badStreets[street] = (badStreets[street] || 0) + 1;
+        continue;
+      }
       if (named.length >= target) continue;
       if (p.parcelId) {
         if (parcels.has(p.parcelId)) { stats.duplicateParcel++; continue; }
@@ -284,7 +297,8 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
         id: p.id, line: p.line, city: p.city, state: p.state, zip: p.zip,
         latitude: p.latitude, longitude: p.longitude,
         distanceMeters: Math.round(c.distanceMeters),
-        owner: p.owner, classification: p.classification, yearBuilt: p.yearBuilt || null,
+        owner: residents ? null : p.owner, residents,
+        classification: p.classification, yearBuilt: p.yearBuilt || null,
         source: p.source,
       });
     }
@@ -296,12 +310,6 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   let completeness;
   if (!scans.length) completeness = expired ? 'expired' : 'unknown';
   else if (named.length >= target && lastNamed <= covered && firstUnresolved >= lastNamed) completeness = 'complete';
-  else if (!named.length && cfg.deadAreaLookups > 0 && leadingResolved >= cfg.deadAreaLookups) {
-    // Dead area: the nearest addresses were all looked up and none is a
-    // home with an owner (downtown blocks, shops, hotels). Nothing more is
-    // bought here; the result is "no homes" until the records expire.
-    completeness = 'empty';
-  }
   else if (covered >= searchMeters && !unresolved.some((c) => c.distanceMeters <= covered)) {
     // Every address in the whole search radius is resolved: fewer exist.
     completeness = named.length ? 'complete' : 'empty';
@@ -311,7 +319,7 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   const area = scans.reduce((a, x) => a + Math.PI * x.coveredMeters ** 2, 0);
   const density = area > 0 ? scans.reduce((a, x) => a + x.recordCount, 0) / area : 0;
   return {
-    records: named, completeness, coveredMeters: Math.round(covered), searchMeters, density,
+    records: named, completeness, coveredMeters: Math.round(covered), searchMeters, density, badStreets,
     unresolved: unresolved.filter((c) => c.distanceMeters <= covered),
     scansNearPoint: scans.filter((s) => haversineMeters(latitude, longitude, s.center.latitude, s.center.longitude) <= 25),
     stats, reads: scanReads + stats.propertyReads,
@@ -332,7 +340,8 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
  */
 function planMissing(served, { target, cfg }) {
   const none = { scanNeeded: false, lookupsNeeded: 0, estimatedCredits: 0, lookupIds: [] };
-  if (served.completeness === 'complete' || served.completeness === 'empty') {
+  if (served.completeness === 'complete' || served.completeness === 'empty'
+    || served.completeness === 'incomplete') {
     return { ...none, fill: none, prove: none };
   }
   const scanHere = served.scansNearPoint.length > 0;
@@ -385,7 +394,7 @@ const jobIdFor = (scopeId, lat, lon) => `${scopeId}_${geohash(lat, lon, 6)}`;
 const newLeaseOwner = () => crypto.randomBytes(8).toString('hex');
 
 module.exports = {
-  MILE_M, NAMED, SCAN_OPTIONS,
+  MILE_M, NAMED, MULTI_FAMILY, SCAN_OPTIONS, streetOf,
   haversineMeters, offset, geohash, cellsAround, coveredRadius,
   scopeOf, scanIdFor, scanDoc, propertyDoc, loadScans, serveFromCache, planMissing,
   jobIdFor, newLeaseOwner,

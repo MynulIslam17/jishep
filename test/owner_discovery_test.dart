@@ -291,6 +291,38 @@ void main() {
     expect(h.withName('Maria').ownerSecondName, 'SECOND OWNER TEST');
   });
 
+  test(
+    'an apartment building is one neighbor: "Residents of ..." (no landlord)',
+    () {
+      final r = OwnerDiscoveryService.recordFrom({
+        'id': 'mel:1',
+        'line': '450 Geary St',
+        'city': 'San Francisco',
+        'state': 'CA',
+        'zip': '94102',
+        'latitude': 37.787,
+        'longitude': -122.41,
+        'owner': null,
+        'residents': true,
+        'classification': {'kind': 'multi_family', 'label': 'Apartment'},
+      })!;
+      expect(r.ownerName, 'Residents of 450 Geary St');
+      expect(r.ownerIsEntity, isFalse);
+      expect(r.ownerSecondName, isNull);
+    },
+  );
+
+  test(
+    'a search that used its lookups without a home says "couldn\'t confirm"',
+    () {
+      expect(
+        OwnerDiscoveryService.messageFor('incomplete'),
+        contains("couldn't confirm neighbors"),
+      );
+      expect(OwnerDiscoveryService.isKnownReason('incomplete'), isTrue);
+    },
+  );
+
   test('recordFrom keeps owner, entity flag and property class', () {
     final r = OwnerDiscoveryService.recordFrom({
       ...owned(1),

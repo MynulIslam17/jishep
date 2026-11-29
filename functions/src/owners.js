@@ -59,16 +59,20 @@ const OWNER_DEFAULTS = {
   // Property lookups per discovery (9 credits each): 10 homes at the pilot's
   // named rate need ~12; 20 leaves room for exclusions.
   maxLookups: 20,
-  // Dead-area stop: when the nearest this many addresses have all been
-  // looked up and none is a home with an owner (downtown, shops, hotels),
-  // the area is "no homes" and nothing more is bought there (this request
-  // or any later one). 0 = off.
-  deadAreaLookups: 6,
+  // Street prioritization: once this many addresses of one street are not
+  // homes (a shopping street), that street's other addresses wait until
+  // the other nearby streets have been tried.
+  badStreetAfter: 2,
+  // A point whose full paid search ended without enough homes (lookups or
+  // credits used up) is not searched again for this many days; reopening
+  // is free and says "couldn't confirm", never "no homes".
+  searchCacheDays: 365,
   concurrency: 4,
   // Condos, townhouses, mobile homes: residential, owner usually lives there.
   includeCondos: true,
-  // Apartment buildings / multi-family: the owner is usually a landlord.
-  includeMultiFamily: false,
+  // Apartment buildings: one neighbor each, shown as "Residents of ..."
+  // (the landlord's name is never shown).
+  includeMultiFamily: true,
   // Property use not given by Melissa.
   includeUnclassified: false,
   perUserDaily: 5,
@@ -464,6 +468,9 @@ async function checkNeighborhood(opts) {
   else if (r.pending) status = 'pending';
   else if (r.limited) status = 'limited';
   else if (r.completeness === 'empty') status = 'no_homes';
+  // Searched to its limits (20 lookups / 240 credits) without a home:
+  // "couldn't confirm", never "no homes"; cached, not bought again.
+  else if (r.completeness === 'incomplete') status = 'unconfirmed';
   else status = 'incomplete';
   return {
     status, homes, nearestHomeMeters, completeness: r.completeness,
@@ -527,7 +534,18 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
       return {};
     }
   };
-  const serve = () => cache.serveFromCache(scope, { latitude, longitude, target, now, cfg });
+  // A point already searched to its limits (owner_searches, 365 days):
+  // "incomplete", never bought again before it expires.
+  const searchRef = scope.searches.doc(cache.scanIdFor(latitude, longitude, cache.SCAN_OPTIONS));
+  const serve = async () => {
+    const s = await cache.serveFromCache(scope, { latitude, longitude, target, now, cfg });
+    if (s.completeness === 'partial' && s.records.length < target) {
+      const searched = await searchRef.get();
+      const until = searched.exists ? searched.get('expiresAt') : null;
+      if (until && until.toMillis() > now.getTime()) s.completeness = 'incomplete';
+    }
+    return s;
+  };
 
   let served = await serve();
   const reuse = (sv) => ({
@@ -568,6 +586,12 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
     toProve: { scanNeeded: p.prove.scanNeeded, lookupsNeeded: p.prove.lookupsNeeded, estimatedCredits: p.prove.estimatedCredits },
   });
   const missing = missingOf(plan);
+  if (cfg.enabled && served.completeness === 'partial' && served.records.length < target
+    && !plan.scanNeeded && plan.lookupsNeeded === 0) {
+    // Paid discovery could not add anything here (every known address is
+    // resolved, a scan at this point exists): searched to its limits.
+    served.completeness = 'incomplete';
+  }
   if (!cfg.enabled || (!plan.scanNeeded && plan.lookupsNeeded === 0)) {
     // Cache-only: what is stored, and exactly what a paid discovery would add.
     await countUsage(db, now, { ownerCacheMisses: 1, ...reuse(served) });
@@ -602,8 +626,9 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
   const reverseCost = cfg.reverseRecords * REVERSE_CREDITS_PER_RECORD;
   const scanCost = plan.scanNeeded ? reverseCost : 0;
   const affordable = Math.max(0, Math.floor((cfg.perRequestMaxCredits - scanCost) / PROPERTY_CREDITS));
-  const lookupBudget = Math.min(cfg.maxLookups, affordable,
-    plan.scanNeeded ? cfg.maxLookups : plan.lookupsNeeded);
+  // Up to the per-search maximum (20 / 240 credits); the loop stops as
+  // soon as enough homes are found, so this is a ceiling, not a target.
+  const lookupBudget = Math.min(cfg.maxLookups, affordable);
   const reserved = scanCost + lookupBudget * PROPERTY_CREDITS;
   if (!got) {
     // Someone is already paying for this area: wait, then read their result.
@@ -685,9 +710,24 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
       served = await serve();
     }
 
-    const queue = served.unresolved;
+    // Nearest first, but a street with several non-homes (a shopping
+    // street) waits until the other nearby streets have been tried.
+    // A street is demoted only while it has non-homes and no home at all.
+    const remaining = [...served.unresolved];
+    const bad = { ...(served.badStreets || {}) };
+    const good = {};
+    for (const h of served.records) good[cache.streetOf(h.line)] = true;
+    const demoted = (c) => {
+      const st = cache.streetOf(c.line);
+      return !good[st] && (bad[st] || 0) >= cfg.badStreetAfter ? 1 : 0;
+    };
+    const nextBatch = (n) => {
+      remaining.sort((a, b) => demoted(a) - demoted(b) || a.distanceMeters - b.distanceMeters);
+      return remaining.splice(0, n);
+    };
+    const notHome = (c) => { const st = cache.streetOf(c.line); bad[st] = (bad[st] || 0) + 1; };
+    const isHome = (c) => { good[cache.streetOf(c.line)] = true; };
     let named = served.records.length;
-    let next = 0;
     let budget = lookupBudget;
     const store = (c, status, p, cls) => scope.properties.doc(c.id).set(cache.propertyDoc({
       candidate: c, status, property: p, classification: cls, now,
@@ -707,10 +747,19 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
         return;
       }
       spent += PROPERTY_CREDITS;
-      if (p.status !== 'found') { dstats.notFound++; await store(c, 'not_found', null, null); return; }
-      if (!sameAddress(c, p)) { dstats.mismatch++; await store(c, 'mismatch', null, null); return; }
+      if (p.status !== 'found') { dstats.notFound++; notHome(c); await store(c, 'not_found', null, null); return; }
+      if (!sameAddress(c, p)) { dstats.mismatch++; notHome(c); await store(c, 'mismatch', null, null); return; }
       const cls = classify(p);
+      if (cls.kind === 'multi_family' && cfg.includeMultiFamily) {
+        // One apartment building = one neighbor ("Residents of ...").
+        dstats.multiFamily++;
+        await store(c, cache.MULTI_FAMILY, p, cls);
+        named++;
+        isHome(c);
+        return;
+      }
       if (!accepts(cls.kind, cfg)) {
+        notHome(c);
         const status = cls.kind === 'multi_family' ? 'multi_family'
           : cls.kind === 'unclassified' ? 'unclassified' : 'non_residential';
         if (status === 'multi_family') dstats.multiFamily++;
@@ -719,24 +768,15 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
         await store(c, status, p, cls);
         return;
       }
-      if (!p.owner || !p.owner.name) { dstats.noOwner++; await store(c, 'no_owner', p, cls); return; }
+      if (!p.owner || !p.owner.name) { dstats.noOwner++; notHome(c); await store(c, 'no_owner', p, cls); return; }
       await store(c, cache.NAMED, p, cls);
       named++;
+      isHome(c);
     };
     // Nearest first, a few at a time, until enough named homes are found.
-    // Addresses already resolved before this request (all non-homes when
-    // nothing is named yet): counts toward the dead-area stop.
-    const resolvedBefore = served.stats.resolved || 0;
-    const deadArea = () => cfg.deadAreaLookups > 0 && named === 0
-      && resolvedBefore + dstats.lookups - dstats.errors >= cfg.deadAreaLookups;
-    while (!stop && next < queue.length && budget > 0 && (named < target || cfg.completeCoverage)) {
-      if (deadArea()) { dstats.deadArea = true; break; }
-      const toDead = cfg.deadAreaLookups > 0 && named === 0
-        ? Math.max(1, cfg.deadAreaLookups - (resolvedBefore + dstats.lookups - dstats.errors)) : Infinity;
-      const room = Math.min(cfg.concurrency, budget, queue.length - next, toDead);
-      const batch = queue.slice(next, next + room);
-      next += room;
-      budget -= room;
+    while (!stop && remaining.length && budget > 0 && (named < target || cfg.completeCoverage)) {
+      const batch = nextBatch(Math.min(cfg.concurrency, budget));
+      budget -= batch.length;
       dstats.lookups += batch.length;
       await Promise.all(batch.map(one));
     }
@@ -744,6 +784,16 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
     await settleOwners(db, reservation, Math.max(0, reserved - spent));
     reservation = null;
     served = await serve();
+    if (!stop && failed === 0 && served.completeness === 'partial' && served.records.length < target) {
+      // Searched to its limits without enough homes: not searched again
+      // for searchCacheDays (reopening is free). Never after an error.
+      await searchRef.set({
+        version: 1, searchedAt: Timestamp.fromDate(now), named: served.records.length,
+        lookups: dstats.lookups, credits: spent,
+        expiresAt: Timestamp.fromMillis(now.getTime() + cfg.searchCacheDays * 864e5),
+      });
+      served.completeness = 'incomplete';
+    }
     await finishLease(db, jobId, owner, {
       status: stop ? 'stopped' : 'done', creditsReserved: reserved, creditsUsed: spent,
       requests, failedLookups: failed, completeness: served.completeness,

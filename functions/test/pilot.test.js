@@ -25,7 +25,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_scans', 'owner_properties', 'discovery_jobs']) {
+  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_scans', 'owner_properties', 'owner_searches', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });
@@ -198,10 +198,9 @@ test('M: unmatched addresses are remembered (negative cache) and not retried', a
   const property = async (a) => { calls.push(a.mak); return { status: 'not_found' }; };
   await discoverOwners({ db, uid: 'a', data: P, key: 'k', now: NOW, config: ON,
     reverse: async () => ({ status: 'ok', records: homes }), property });
-  // Dead-area stop: the nearest 6 are not homes, so the area is "no homes".
-  assert.equal(calls.length, 6);
+  assert.equal(calls.length, 10);
   const again = await discoverOwners({ db, uid: 'b', data: P, key: 'k', now: NOW, config: ON,
     reverse: async () => { throw new Error('no'); }, property });
-  assert.equal(calls.length, 6);
-  assert.equal(again.completeness, 'empty'); // known: no homes, nothing more bought
+  assert.equal(calls.length, 10);
+  assert.equal(again.completeness, 'empty'); // the whole radius is known: no homes
 });

@@ -219,6 +219,35 @@ void main() {
     );
 
     test(
+      'searched to its limits without a home -> blocked with "couldn\'t confirm", nothing saved',
+      () async {
+        final c = make();
+        c.selectSuggestion(house);
+        answers.add({'status': 'unconfirmed', 'homes': 0});
+        await c.continueFromAddress();
+        expect(c.spotStatus.value, SpotStatus.unconfirmed);
+        expect(c.step.value, 0);
+        expect(
+          SnackbarService.lastMessage,
+          "We couldn't confirm neighbors at this address. Please try another "
+          'nearby home address.',
+        );
+        await c.confirmLocation();
+        expect(service.saved, isNull);
+      },
+    );
+
+    test('1-9 neighbors (search used its lookups) -> may continue', () async {
+      final c = make();
+      c.selectSuggestion(house);
+      answers.add(homes(3));
+      await c.continueFromAddress();
+      expect(c.step.value, 1);
+      await c.confirmLocation();
+      expect(service.saved, isNotNull);
+    });
+
+    test(
       'server or network error -> Retry (never "no homes"), then works',
       () async {
         final c = make();

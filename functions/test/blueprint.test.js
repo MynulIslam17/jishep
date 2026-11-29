@@ -27,7 +27,7 @@ before(() => {
   db = getFirestore();
 });
 beforeEach(async () => {
-  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'discovery_jobs']) {
+  for (const c of ['primary_locations', 'users', 'melissa_usage', 'owner_areas', 'owner_scans', 'owner_properties', 'owner_searches', 'discovery_jobs']) {
     await db.recursiveDelete(db.collection(c));
   }
 });
@@ -317,7 +317,7 @@ test('negative answers last as long as the scan: no re-purchase on day 200', asy
   assert.equal(r.records.length, 1);
 });
 
-test('multi-unit buildings and suites are skipped; a second owner is kept; no owner = excluded', async () => {
+test('suites are skipped, an apartment building is one neighbor; a second owner is kept; no owner = excluded', async () => {
   await setHome('alice');
   const records = [
     address(1), address(2, HOME, 5000, { units: 12 }), address(3, HOME, 5000, { suite: 'APT 4' }),
@@ -328,8 +328,8 @@ test('multi-unit buildings and suites are skipped; a second owner is kept; no ow
     property: propertyFrom({ 5004: { second: 'SECOND OWNER TEST' }, 5005: { owner: '' } }),
   });
   const ids = r.records.map((x) => x.id);
-  assert.deepEqual(ids, ['mel:5001', 'mel:5004']);
-  assert.equal(r.records[1].owner.secondName, 'SECOND OWNER TEST');
+  assert.deepEqual(ids, ['mel:5001', 'mel:5002', 'mel:5004']);
+  assert.equal(r.records[2].owner.secondName, 'SECOND OWNER TEST');
   assert.equal(r.stats.noOwner, 1);
 });
 
