@@ -110,13 +110,16 @@ class HouseholdStore extends GetxService {
   final prayersToday = 0.obs;
   String _prayersDay = '';
 
-  /// New prayers still allowed today.
+  /// The user's daily goal (Settings › Prayer preferences, 1 or
+  /// [PrayerDay.dailyLimit]): new prayers allowed per prayer day. The
+  /// server's limit stays [PrayerDay.dailyLimit].
+  final dailyGoal = PrayerDay.dailyLimit.obs;
+
+  /// New prayers still allowed today (the daily goal).
   int get prayersLeftToday {
     _rollPrayerDay();
-    return (PrayerDay.dailyLimit - prayersToday.value).clamp(
-      0,
-      PrayerDay.dailyLimit,
-    );
+    final goal = dailyGoal.value;
+    return (goal - prayersToday.value).clamp(0, goal);
   }
 
   /// A new prayer day started: nothing is counted yet.
@@ -291,6 +294,7 @@ class HouseholdStore extends GetxService {
       unawaited(_loadOwnerNames(user.id));
     }
 
+    dailyGoal.value = SearchRange.normalizeGoal(user.dailyPrayerTarget);
     _savedAddress = user.address;
     _savedLatitude = user.latitude;
     _savedLongitude = user.longitude;
@@ -946,7 +950,10 @@ class HouseholdStore extends GetxService {
     // Daily prayer limit (enforced by the server): refuse a third prayer
     // up front instead of showing it and taking it back.
     if (becamePrayed && prayersLeftToday <= 0) {
-      SnackbarService.showInfo(PrayerDay.limitTitle, PrayerDay.limitMessage);
+      SnackbarService.showInfo(
+        PrayerDay.limitTitle,
+        PrayerDay.goalReachedMessage(dailyGoal.value),
+      );
       return;
     }
     // Undoing a prayer made today gives its place back (server too).

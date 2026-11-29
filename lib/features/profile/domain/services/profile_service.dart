@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:get/get.dart';
 import 'package:gps_cielo/core/data/user_repository.dart';
 import 'package:gps_cielo/core/models/user_model.dart';
+import 'package:gps_cielo/core/models/household_model.dart';
 import 'package:gps_cielo/core/services/household_store.dart';
 import 'package:gps_cielo/core/utils/firebase_error_mapper.dart';
 import 'package:gps_cielo/features/auth/data/repositories/auth_repository.dart';
@@ -15,6 +16,10 @@ class ProfileService {
   ProfileService(this._userRepository, this._authRepository, this._store);
 
   RxInt get homesPrayed => _store.prayedCount;
+
+  /// "My neighborhood" around the saved home (what Home and the Prayer List
+  /// show), for the real number of homes in Settings.
+  RxList<HouseholdModel> get neighborhood => _store.homeHouseholds;
 
   RxInt get visitsMade => _store.visitedCount;
 

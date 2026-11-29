@@ -103,6 +103,34 @@ void main() {
     expect(HomeController.firstNameOf(''), '');
   });
 
+  homeTest('daily goal changed in Settings (2 -> 1): Home follows at once', (
+    tester,
+  ) async {
+    service.neighborhood.assignAll([for (var i = 1; i <= 10; i++) home(i)]);
+    final auth = _Auth(user());
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 2.7;
+    addTearDown(tester.view.reset);
+    Get.testMode = true;
+    final c = Get.put<HomeController>(HomeController(service, auth));
+    addTearDown(Get.reset);
+    await tester.pumpWidget(
+      ScreenUtilInit(
+        designSize: const Size(400, 800),
+        builder: (_, _) => const GetMaterialApp(home: HomeScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(c.plan.value.dailyTarget, 2);
+    expect(find.text('0 of 2 prayed today'), findsOneWidget);
+
+    auth.currentUser.value = user().copyWith(dailyPrayerTarget: 1);
+    await tester.pump();
+    expect(c.plan.value.dailyTarget, 1);
+    expect(c.plan.value.today, hasLength(1));
+    expect(find.text('0 of 1 prayed today'), findsOneWidget);
+  });
+
   homeTest('greets, shows today, the map card and today\'s homes', (
     tester,
   ) async {

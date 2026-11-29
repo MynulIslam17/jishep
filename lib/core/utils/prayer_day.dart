@@ -25,6 +25,14 @@ abstract final class PrayerDay {
 
   /// Shown when the limit is reached.
   static const String limitTitle = 'Daily prayer limit reached';
+
+  /// Shown when the user's own daily goal (Settings › Prayer preferences,
+  /// 1 or [dailyLimit]) is reached.
+  static String goalReachedMessage(int goal) => goal >= dailyLimit
+      ? limitMessage
+      : 'Your daily goal is $goal ${goal == 1 ? 'prayer' : 'prayers'}. Come '
+            'back tomorrow, or raise it in Profile › Prayer preferences.';
+
   static const String limitMessage =
       'You can pray for $dailyLimit homes each day. Come back tomorrow to '
       'pray for more of your neighbors.';

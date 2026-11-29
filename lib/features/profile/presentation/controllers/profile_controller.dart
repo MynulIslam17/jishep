@@ -33,6 +33,9 @@ class ProfileController extends GetxController {
   /// Lifetime prayers over every round, for "My impact".
   final prayersOffered = 0.obs;
 
+  /// Homes in "my neighborhood" right now (0 while loading).
+  final neighborhoodHomes = 0.obs;
+
   final List<Worker> _workers = [];
 
   @override
@@ -44,7 +47,12 @@ class ProfileController extends GetxController {
       ever(_service.homesPrayed, (_) => loadProfile()),
       ever(_service.visitsMade, (_) => loadProfile()),
       ever(_service.prayersOffered, (_) => loadProfile()),
+      ever(
+        _service.neighborhood,
+        (List<Object?> homes) => neighborhoodHomes.value = homes.length,
+      ),
     ]);
+    neighborhoodHomes.value = _service.neighborhood.length;
   }
 
   /// Combines the live Firestore profile with the household stats.
@@ -248,10 +256,10 @@ class ProfileController extends GetxController {
   }) async {
     var last = 'pending';
     try {
-      await for (final s in _service.watchSupportDelivery(ticketId).timeout(
-        wait,
-        onTimeout: (sink) => sink.close(),
-      )) {
+      await for (final s
+          in _service
+              .watchSupportDelivery(ticketId)
+              .timeout(wait, onTimeout: (sink) => sink.close())) {
         last = s;
         if (s == 'sent' || s == 'gave_up') break;
       }

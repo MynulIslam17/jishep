@@ -228,6 +228,36 @@ void main() {
       expect(store.findById('demo_2')?.isPrayed, isTrue);
     });
 
+    test(
+      'goal changed in Settings (2 -> 1 -> 2): the daily limit follows it',
+      () async {
+        await store.bindUser(user());
+        await settle();
+        expect(store.dailyGoal.value, 2);
+        // Profile › Prayer preferences: 1 a day (the profile stream rebinds).
+        await store.bindUser(user().copyWith(dailyPrayerTarget: 1));
+        await settle();
+        expect(store.dailyGoal.value, 1);
+        expect(store.prayersLeftToday, 1);
+        await store.togglePray('demo_0');
+        expect(store.prayersLeftToday, 0);
+        await store.togglePray('demo_1');
+        expect(repository.savedStatuses, hasLength(1));
+        expect(store.findById('demo_1')?.isPrayed, isFalse);
+        expect(
+          PrayerDay.goalReachedMessage(1),
+          contains('Your daily goal is 1 prayer'),
+        );
+        // Back to 2 a day: the second prayer is allowed again today.
+        await store.bindUser(user().copyWith(dailyPrayerTarget: 2));
+        await settle();
+        expect(store.prayersLeftToday, 1);
+        await store.togglePray('demo_1');
+        expect(store.findById('demo_1')?.isPrayed, isTrue);
+        expect(store.prayersLeftToday, 0);
+      },
+    );
+
     test('the server refusing the prayer takes it back', () async {
       await store.bindUser(user());
       await settle();

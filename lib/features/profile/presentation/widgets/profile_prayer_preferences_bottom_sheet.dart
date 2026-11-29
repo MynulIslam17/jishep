@@ -14,6 +14,10 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
 
   final double initialRangeKm;
 
+  /// Homes in "my neighborhood" right now (0 = unknown). The daily goal and
+  /// the round length follow the real number, not only the setting.
+  final int neighborhoodHomes;
+
   /// Called with (daily target, default number of households, range in km).
   final void Function(int target, int radiusHomes, double rangeKm)
   onSavePreferences;
@@ -27,6 +31,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
     required this.onSavePreferences,
     this.initialRadius = SearchRange.defaultHomes,
     this.initialRangeKm = SearchRange.defaultKm,
+    this.neighborhoodHomes = 0,
     this.scrollController,
     super.key,
   });
@@ -38,6 +43,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
     onSavePreferences,
     double initialRangeKm = SearchRange.defaultKm,
     int initialRadius = SearchRange.defaultHomes,
+    int neighborhoodHomes = 0,
   }) {
     showModalBottomSheet<void>(
       context: context,
@@ -55,6 +61,7 @@ class ProfilePrayerPreferencesBottomSheet extends StatefulWidget {
           initialTarget: initialTarget,
           initialRadius: initialRadius,
           initialRangeKm: initialRangeKm,
+          neighborhoodHomes: neighborhoodHomes,
           onSavePreferences: onSavePreferences,
           scrollController: scrollController,
         ),
@@ -80,8 +87,15 @@ class _ProfilePrayerPreferencesBottomSheetState
   /// opens already lowered, with the note saying why.
   late final _selectedTargetRx = SearchRange.clampGoal(
     widget.initialTarget,
-    _selectedRadiusRx.value,
+    _homesFor(_selectedRadiusRx.value),
   ).obs;
+
+  /// Homes a round really has with [setting]: the setting, or fewer when
+  /// fewer exist around the home.
+  int _homesFor(int setting) {
+    final real = widget.neighborhoodHomes;
+    return real > 0 && real < setting ? real : setting;
+  }
 
   /// True after the goal was lowered to fit a smaller neighborhood.
   late final _goalLoweredRx =
@@ -130,7 +144,8 @@ class _ProfilePrayerPreferencesBottomSheetState
               ),
               child: Obx(() {
                 final goal = selectedTargetRx.value;
-                final homes = selectedRadiusRx.value;
+                final setting = selectedRadiusRx.value;
+                final homes = _homesFor(setting);
                 final km = selectedKmRx.value;
                 final tooBig = {
                   for (final t in targets)
@@ -231,21 +246,34 @@ class _ProfilePrayerPreferencesBottomSheetState
                     ),
                     SizedBox(height: 8.h),
                     Text(
-                      'Up to $homes homes within '
+                      'Up to $setting homes within '
                       '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
                       style: _valueStyle,
                     ),
+                    if (homes < setting) ...[
+                      SizedBox(height: 4.h),
+                      Text(
+                        homes == 1
+                            ? 'Your neighborhood has 1 home right now.'
+                            : 'Your neighborhood has $homes homes right now.',
+                        key: const ValueKey('real-homes-note'),
+                        style: AppTypography.body(
+                          color: AppColors.textMuted,
+                          fontSize: 12.sp,
+                        ),
+                      ),
+                    ],
                     SizedBox(height: 8.h),
                     OptionChips(
                       options: SearchRange.options,
-                      selected: homes,
+                      selected: setting,
                       keyPrefix: 'homes',
                       onSelected: (h) {
                         selectedRadiusRx.value = h;
                         // Keep the daily goal within the neighborhood.
                         final lowered = SearchRange.clampGoal(
                           selectedTargetRx.value,
-                          h,
+                          _homesFor(h),
                         );
                         if (lowered != selectedTargetRx.value) {
                           selectedTargetRx.value = lowered;
@@ -285,7 +313,7 @@ class _ProfilePrayerPreferencesBottomSheetState
                     AppPrimaryButton(
                       label: 'Save Preferences',
                       onPressed: () {
-                        widget.onSavePreferences(goal, homes, km);
+                        widget.onSavePreferences(goal, setting, km);
                         _close();
                       },
                     ),
