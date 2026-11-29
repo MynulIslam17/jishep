@@ -1,28 +1,21 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
-import 'package:gps_cielo/core/models/user_model.dart';
 import 'package:gps_cielo/core/constants/app_colors.dart';
 import 'package:gps_cielo/core/constants/app_strings.dart';
 import 'package:gps_cielo/core/constants/app_typography.dart';
 import 'package:gps_cielo/core/services/location_service.dart';
 import 'package:gps_cielo/core/utils/prayer_day.dart';
-import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/core/utils/system_ui_config.dart';
 import 'package:gps_cielo/features/auth/presentation/controllers/location_setup_controller.dart';
 import 'package:gps_cielo/shared/widgets/buttons/app_primary_button.dart';
-import 'package:gps_cielo/shared/widgets/household/household_row.dart';
 import 'package:gps_cielo/shared/widgets/inputs/address_autocomplete.dart';
 import 'package:gps_cielo/shared/widgets/inputs/option_chips.dart';
 import 'package:gps_cielo/shared/widgets/inputs/selected_location_note.dart';
-import 'package:gps_cielo/shared/widgets/map/household_osm_map.dart';
-import 'package:latlong2/latlong.dart';
 
-/// First-run setup (Figma 1.1–1.5): a 4-step wizard with Back / Continue.
+/// First-run setup: home address (checked for neighbors), then the daily
+/// goal.
 /// See [LocationSetupController] for the steps.
 class LocationSetupScreen extends GetView<LocationSetupController> {
   const LocationSetupScreen({super.key});
@@ -48,12 +41,9 @@ class LocationSetupScreen extends GetView<LocationSetupController> {
                       duration: const Duration(milliseconds: 220),
                       child: KeyedSubtree(
                         key: ValueKey('setup-step-$step'),
-                        child: switch (step) {
-                          0 => const _AddressStep(),
-                          1 => const _ConfirmPinStep(),
-                          2 => const _GoalStep(),
-                          _ => const _MeetStep(),
-                        },
+                        child: step == 0
+                            ? const _AddressStep()
+                            : const _GoalStep(),
                       ),
                     ),
                   ),
@@ -67,7 +57,7 @@ class LocationSetupScreen extends GetView<LocationSetupController> {
   }
 }
 
-/// Back arrow, "Step N of 4" and the progress dots.
+/// Back arrow, "Step N of 2" and the progress dots.
 class _TopBar extends GetView<LocationSetupController> {
   const _TopBar({required this.step});
 
@@ -137,16 +127,12 @@ class _StepLayout extends StatelessWidget {
     required this.subtitle,
     required this.body,
     required this.actions,
-    this.scroll = true,
   });
 
   final String title;
   final String subtitle;
   final List<Widget> body;
   final List<Widget> actions;
-
-  /// False for a step whose content fills the space (a map).
-  final bool scroll;
 
   @override
   Widget build(BuildContext context) {
@@ -175,20 +161,11 @@ class _StepLayout extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: scroll
-              ? ListView(
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: EdgeInsets.fromLTRB(20.w, 12.h, 20.w, 16.h),
-                  children: [...header, ...body],
-                )
-              : Padding(
-                  padding: EdgeInsets.fromLTRB(20.w, 12.h, 20.w, 12.h),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [...header, ...body],
-                  ),
-                ),
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            padding: EdgeInsets.fromLTRB(20.w, 12.h, 20.w, 16.h),
+            children: [...header, ...body],
+          ),
         ),
         if (!keyboardOpen)
           Container(
@@ -208,68 +185,74 @@ class _StepLayout extends StatelessWidget {
   }
 }
 
-Widget _secondaryButton(String label, VoidCallback onPressed, {Key? key}) {
-  return TextButton(
-    key: key,
-    onPressed: onPressed,
-    style: TextButton.styleFrom(
-      foregroundColor: AppColors.primaryNavy,
-      minimumSize: Size.fromHeight(42.h),
-    ),
-    child: Text(
-      label,
-      style: AppTypography.label(fontSize: 14.sp, fontWeight: FontWeight.w700),
-    ),
-  );
-}
-
-/// 1.1 Where do you want to pray? Home or any US area.
+/// 1.1 Your home address: a full US house address, checked for neighbors.
 class _AddressStep extends GetView<LocationSetupController> {
   const _AddressStep();
 
   @override
   Widget build(BuildContext context) {
     return _StepLayout(
-      title: 'Where do you want to pray?',
+      title: "What's your home address?",
       subtitle:
-          'Search your street address (house number and street), or use '
-          'your current location. Your neighbors are the homes closest to '
-          'it. Only you see it.',
+          'Enter your full US home address with the house number. We check '
+          'that there are neighbors to pray for within 150 m. Only you see '
+          'it.',
       body: [
-        Obx(() {
-          final near = controller.selectedLocation.value;
-          return AddressAutocomplete(
-            key: const ValueKey('setup-address'),
-            controller: controller.addressController,
-            onSelected: controller.selectSuggestion,
-            nearLatitude: near?.latitude,
-            nearLongitude: near?.longitude,
-            fieldBuilder: (context, fieldController, focusNode) =>
-                _AddressField(
-                  controller: fieldController,
-                  focusNode: focusNode,
-                ),
-          );
-        }),
+        AddressAutocomplete(
+          key: const ValueKey('setup-address'),
+          controller: controller.addressController,
+          onSelected: controller.selectSuggestion,
+          fieldBuilder: (context, fieldController, focusNode) =>
+              _AddressField(controller: fieldController, focusNode: focusNode),
+        ),
         Obx(
           () =>
               SelectedLocationNote(location: controller.selectedLocation.value),
         ),
-        Obx(
-          () => controller.needsExactSpot
-              ? const _ExactSpotNote(
-                  key: ValueKey('exact-spot-note'),
-                  text:
-                      'This is a whole city, ZIP or street. Add your house '
-                      'number, or continue and place the pin on your home.',
-                )
-              : const SizedBox.shrink(),
-        ),
+        Obx(() {
+          final l = controller.selectedLocation.value;
+          final status = controller.spotStatus.value;
+          if (status == SpotStatus.retry) {
+            return _CheckNote(
+              key: const ValueKey('spot-retry-note'),
+              icon: Icons.wifi_off_rounded,
+              text: controller.spotRetryMessage.value,
+              action: TextButton(
+                key: const ValueKey('spot-retry'),
+                onPressed: controller.continueFromAddress,
+                child: const Text('Retry'),
+              ),
+            );
+          }
+          if (status == SpotStatus.noHomes) {
+            return const _CheckNote(
+              key: ValueKey('spot-no-homes-note'),
+              icon: Icons.home_work_outlined,
+              text: LocationSetupController.noNeighborsMessage,
+            );
+          }
+          if (l != null &&
+              !LocationSetupController.inUs(l.latitude, l.longitude)) {
+            return const _CheckNote(
+              key: ValueKey('outside-us-note'),
+              icon: Icons.public_off_rounded,
+              text: LocationSetupController.outsideUsMessage,
+            );
+          }
+          if (l != null && !l.exact) {
+            return const _CheckNote(
+              key: ValueKey('exact-spot-note'),
+              icon: Icons.home_outlined,
+              text: LocationSetupController.notDetailedMessage,
+            );
+          }
+          return const SizedBox.shrink();
+        }),
         SizedBox(height: 12.h),
         Obx(
           () => OutlinedButton.icon(
             key: const ValueKey('use-current-location'),
-            onPressed: controller.isLocating.value
+            onPressed: controller.isLocating.value || controller.isChecking
                 ? null
                 : controller.useCurrentLocation,
             icon: controller.isLocating.value
@@ -282,7 +265,7 @@ class _AddressStep extends GetView<LocationSetupController> {
             label: Text(
               controller.isLocating.value
                   ? 'Finding your location…'
-                  : 'Use my current location',
+                  : "I'm at home: use my current location",
             ),
             style: OutlinedButton.styleFrom(
               foregroundColor: AppColors.primaryNavy,
@@ -309,14 +292,17 @@ class _AddressStep extends GetView<LocationSetupController> {
         }),
       ],
       actions: [
-        Obx(
-          () => AppPrimaryButton(
+        Obx(() {
+          final checking = controller.isChecking;
+          return AppPrimaryButton(
             key: const ValueKey('setup-continue'),
-            label: 'Continue',
-            isLoading: controller.isResolving.value,
+            label: controller.spotStatus.value == SpotStatus.checking
+                ? 'Checking for neighbors…'
+                : 'Continue',
+            isLoading: checking,
             onPressed: controller.continueFromAddress,
-          ),
-        ),
+          );
+        }),
         Center(
           child: TextButton(
             key: const ValueKey('setup-sign-out'),
@@ -342,248 +328,7 @@ class _AddressStep extends GetView<LocationSetupController> {
   }
 }
 
-/// 1.2 Is this the right spot? The map moves under a fixed pin.
-class _ConfirmPinStep extends GetView<LocationSetupController> {
-  const _ConfirmPinStep();
-
-  @override
-  Widget build(BuildContext context) {
-    final location = controller.selectedLocation.value;
-    // A city, ZIP or street starts zoomed out so the user can find home.
-    final startExact = location?.exact ?? true;
-    return _StepLayout(
-      title: 'Is this the right spot?',
-      subtitle: 'Drag the map so the pin sits on your home. Your neighbors '
-          'are the 10 homes closest to the pin.',
-      scroll: false,
-      body: [
-        Expanded(
-          child: location == null
-              ? const SizedBox.shrink()
-              : _PinMap(
-                  key: const ValueKey('pin-map'),
-                  latitude: location.latitude,
-                  longitude: location.longitude,
-                  initialZoom: startExact ? 18 : 15,
-                  onMoved: controller.adjustPin,
-                ),
-        ),
-        Obx(
-          () => controller.needsExactSpot
-              ? const _ExactSpotNote(
-                  key: ValueKey('pin-exact-spot-note'),
-                  text:
-                      'The pin is at the middle of the area you searched, '
-                      'which may have no homes. Drag the map to put the pin '
-                      'on your home.',
-                )
-              : const SizedBox.shrink(),
-        ),
-        SizedBox(height: 12.h),
-        Container(
-          padding: EdgeInsets.all(12.r),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(14.r),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Row(
-            children: [
-              const HouseTile(),
-              SizedBox(width: 10.w),
-              Expanded(
-                child: Text(
-                  location == null
-                      ? ''
-                      : (location.hasAddress
-                            ? location.address
-                            : location.coordinatesLabel),
-                  key: const ValueKey('pin-address'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTypography.label(
-                    color: AppColors.textPrimary,
-                    fontSize: 13.5.sp,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-      actions: [
-        Obx(() {
-          if (controller.spotStatus.value != SpotStatus.retry) {
-            return const SizedBox.shrink();
-          }
-          return Padding(
-            padding: EdgeInsets.only(bottom: 10.h),
-            child: Container(
-              key: const ValueKey('spot-retry-note'),
-              padding: EdgeInsets.all(10.r),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(12.r),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.wifi_off_rounded,
-                    size: 18.r,
-                    color: AppColors.textSecondary,
-                  ),
-                  SizedBox(width: 8.w),
-                  Expanded(
-                    child: Text(
-                      controller.spotRetryMessage.value,
-                      style: AppTypography.body(
-                        color: AppColors.textPrimary,
-                        fontSize: 12.5.sp,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    key: const ValueKey('spot-retry'),
-                    onPressed: controller.confirmPin,
-                    child: const Text('Retry'),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-        Obx(() {
-          final checking = controller.spotStatus.value == SpotStatus.checking;
-          return AppPrimaryButton(
-            key: const ValueKey('confirm-pin'),
-            label: controller.needsExactSpot
-                ? 'Move the pin to your home'
-                : checking
-                ? 'Checking for neighbors…'
-                : 'Yes, pray here',
-            isLoading: checking,
-            onPressed: controller.needsExactSpot ? null : controller.confirmPin,
-          );
-        }),
-        _secondaryButton(
-          'Change address',
-          () => controller.goToStep(0),
-          key: const ValueKey('change-address'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Map with a pin fixed in the middle; dragging the map moves home.
-class _PinMap extends StatefulWidget {
-  const _PinMap({
-    required this.latitude,
-    required this.longitude,
-    required this.onMoved,
-    this.initialZoom = 18,
-    super.key,
-  });
-
-  final double latitude;
-  final double longitude;
-  final double initialZoom;
-  final void Function(double latitude, double longitude) onMoved;
-
-  @override
-  State<_PinMap> createState() => _PinMapState();
-}
-
-class _PinMapState extends State<_PinMap> {
-  Timer? _debounce;
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    super.dispose();
-  }
-
-  void _onPosition(MapCamera camera, bool hasGesture) {
-    if (!hasGesture) return;
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), () {
-      widget.onMoved(camera.center.latitude, camera.center.longitude);
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18.r),
-      child: Stack(
-        children: [
-          Positioned.fill(
-            child: FlutterMap(
-              options: MapOptions(
-                initialCenter: LatLng(widget.latitude, widget.longitude),
-                initialZoom: widget.initialZoom,
-                minZoom: 4,
-                maxZoom: 19,
-                backgroundColor: const Color(0xFFE2EBF5),
-                onPositionChanged: _onPosition,
-                interactionOptions: const InteractionOptions(
-                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-                ),
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'org.gaccchurch.gpsceilo',
-                  maxNativeZoom: 19,
-                ),
-                const Align(
-                  alignment: Alignment.bottomLeft,
-                  child: Padding(
-                    padding: EdgeInsets.all(4),
-                    child: ColoredBox(
-                      color: Color(0xD9FFFFFF),
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          '© OpenStreetMap contributors',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Color(0xFF334155),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          // The pin's tip marks the map center.
-          IgnorePointer(
-            child: Center(
-              child: Transform.translate(
-                offset: Offset(0, -20.r),
-                child: Icon(
-                  Icons.location_on,
-                  key: const ValueKey('center-pin'),
-                  size: 44.r,
-                  color: AppColors.danger,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 1.3 How many neighbors a day?
+/// 1.2 How many neighbors a day? Then "Start praying" saves and opens the app.
 class _GoalStep extends GetView<LocationSetupController> {
   const _GoalStep();
 
@@ -595,6 +340,21 @@ class _GoalStep extends GetView<LocationSetupController> {
           'Pray for up to ${PrayerDay.dailyLimit} neighbors each day. When '
           'you have prayed for all of them, a new round starts.',
       body: [
+        Obx(() {
+          final n = controller.spotHomes.value;
+          if (n <= 0) return const SizedBox.shrink();
+          return Padding(
+            padding: EdgeInsets.only(bottom: 16.h),
+            child: _CheckNote(
+              key: const ValueKey('spot-found-note'),
+              icon: Icons.check_circle_rounded,
+              iconColor: AppColors.success,
+              text:
+                  'We found $n ${n == 1 ? 'neighbor' : 'neighbors'} within '
+                  '150 m of your home.',
+            ),
+          );
+        }),
         Obx(
           () => OptionChips(
             options: LocationSetupController.dailyGoals,
@@ -607,331 +367,31 @@ class _GoalStep extends GetView<LocationSetupController> {
         SizedBox(height: 14.h),
         Obx(() {
           final text = roundLengthText(
-            controller.neighborhoodHomes,
+            controller.spotHomes.value,
             controller.dailyGoal.value,
           );
           return text == null
               ? const SizedBox.shrink()
               : GoalNote(key: const ValueKey('cycle-days'), text: text);
         }),
-        // The km range only exists on the old `households` path.
-        if (SearchRange.userChoosesRange) ...[
-          SizedBox(height: 24.h),
-          Text(
-            'Neighborhood range',
-            style: AppTypography.heading(
-              color: AppColors.textPrimary,
-              fontSize: 15.sp,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          SizedBox(height: 8.h),
-          Obx(
-            () => Wrap(
-              spacing: 8.w,
-              runSpacing: 8.h,
-              children: [
-                for (final km in SearchRange.distanceOptionsKm)
-                  ChoiceChip(
-                    key: ValueKey('range-$km'),
-                    label: Text(SearchRange.formatKm(km)),
-                    selected: controller.rangeKm.value == km,
-                    showCheckmark: false,
-                    selectedColor: AppColors.primaryNavy,
-                    labelStyle: TextStyle(
-                      color: controller.rangeKm.value == km
-                          ? Colors.white
-                          : AppColors.textPrimary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onSelected: (_) => controller.setRange(km),
-                  ),
-              ],
-            ),
-          ),
-        ],
         SizedBox(height: 16.h),
         Text(
-          'You can change the number of homes and your goal later in '
-          'Profile.',
+          'You can change your daily goal later in Profile.',
           style: AppTypography.body(
             color: AppColors.textMuted,
             fontSize: 12.sp,
           ),
         ),
-        SizedBox(height: 24.h),
-        const _IntentionPicker(),
       ],
       actions: [
-        AppPrimaryButton(
-          key: const ValueKey('setup-continue'),
-          label: 'Continue',
-          onPressed: () => controller.goToStep(3),
-        ),
-      ],
-    );
-  }
-}
-
-/// Optional prayer focus: suggested chips or the user's own words.
-class _IntentionPicker extends GetView<LocationSetupController> {
-  const _IntentionPicker();
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'What will you pray for? (optional)',
-          style: AppTypography.heading(
-            color: AppColors.textPrimary,
-            fontSize: 15.sp,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        SizedBox(height: 8.h),
-        Obx(() {
-          final chosen = controller.prayerIntention.value;
-          return Wrap(
-            spacing: 8.w,
-            runSpacing: 8.h,
-            children: [
-              for (final option in LocationSetupController.intentionOptions)
-                ChoiceChip(
-                  key: ValueKey('intention-$option'),
-                  label: Text(option),
-                  selected: chosen == option,
-                  showCheckmark: false,
-                  selectedColor: AppColors.primaryNavy,
-                  labelStyle: TextStyle(
-                    color: chosen == option
-                        ? Colors.white
-                        : AppColors.textPrimary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  onSelected: (_) => controller.toggleIntention(option),
-                ),
-            ],
-          );
-        }),
-        SizedBox(height: 10.h),
-        TextField(
-          key: const ValueKey('intention-custom'),
-          maxLength: UserModel.maxIntentionLength,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(
-            hintText: 'Or write your own',
-            isDense: true,
-          ),
-          onChanged: controller.setCustomIntention,
-        ),
-      ],
-    );
-  }
-}
-
-/// 1.4 Meet your N neighbors — or 1.5 "This area isn't available yet".
-class _MeetStep extends GetView<LocationSetupController> {
-  const _MeetStep();
-
-  @override
-  Widget build(BuildContext context) {
-    return Obx(() {
-      if (controller.previewUnavailable.value &&
-          !controller.isLoadingPreview.value) {
-        return _unavailable();
-      }
-      final homes = controller.previewHouseholds.toList();
-      final loading = controller.isLoadingPreview.value;
-      final n = homes.length;
-      final goal = controller.dailyGoal.value;
-      final days = controller.cycleDays;
-      final location = controller.selectedLocation.value;
-      return _StepLayout(
-        title: loading || n == 0
-            ? 'Meet your neighbors'
-            : 'Meet your $n ${n == 1 ? 'neighbor' : 'neighbors'}',
-        subtitle: 'These are the homes nearest yours. Start with $goal a day.',
-        body: [
-          Container(
-            height: 220.h,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8EDF5),
-              borderRadius: BorderRadius.circular(18.r),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: location == null
-                ? const SizedBox.shrink()
-                : HouseholdOsmMap(
-                    key: const ValueKey('setup-map'),
-                    centerLatitude: location.latitude,
-                    centerLongitude: location.longitude,
-                    households: homes,
-                    areaMeters: SearchRange.userChoosesRange
-                        ? controller.rangeKm.value * 1000
-                        : null,
-                    interactive: false,
-                    markerSize: 24,
-                  ),
-          ),
-          SizedBox(height: 12.h),
-          Text(
-            loading
-                ? controller.previewSummary
-                : n == 0
-                ? controller.previewSummary
-                : '${n >= controller.neighborhoodHomes ? 'Nearest' : 'Only'} '
-                      '$n ${n == 1 ? 'home' : 'homes'} · $goal a day'
-                      '${days == null ? '' : ', full round in about $days '
-                                '${days == 1 ? 'day' : 'days'}'}',
-            key: const ValueKey('preview-count'),
-            style: AppTypography.label(
-              color: AppColors.textPrimary,
-              fontSize: 13.5.sp,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          if (controller.previewError.value)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: const ValueKey('preview-retry'),
-                onPressed: controller.retryPreview,
-                icon: Icon(Icons.refresh_rounded, size: 16.r),
-                label: const Text('Try again'),
-              ),
-            ),
-          if (loading)
-            Padding(
-              padding: EdgeInsets.symmetric(vertical: 24.h),
-              child: const Center(child: CircularProgressIndicator()),
-            ),
-          if (!loading) ...[
-            SizedBox(height: 10.h),
-            for (final h in homes.take(5)) ...[
-              KeyedSubtree(
-                key: ValueKey('preview-home-${h.id}'),
-                child: HouseholdRow(
-                  household: h,
-                  from: location == null
-                      ? null
-                      : (
-                          latitude: location.latitude,
-                          longitude: location.longitude,
-                        ),
-                  showChevron: false,
-                ),
-              ),
-              SizedBox(height: 8.h),
-            ],
-            if (n > 5)
-              Center(
-                child: Text(
-                  'and ${n - 5} more',
-                  style: AppTypography.body(
-                    color: AppColors.textSecondary,
-                    fontSize: 12.5.sp,
-                  ),
-                ),
-              ),
-          ],
-        ],
-        actions: [
-          const _FixedLocationNote(),
-          AppPrimaryButton(
+        const _FixedLocationNote(),
+        Obx(
+          () => AppPrimaryButton(
             key: const ValueKey('confirm-home'),
             label: 'Start praying',
             isLoading: controller.isSubmitting.value,
             onPressed: controller.confirmLocation,
           ),
-        ],
-      );
-    });
-  }
-
-  Widget _unavailable() {
-    final lookup = controller.lookupAfterSetup;
-    return _StepLayout(
-      title: lookup ? AppStrings.neighborsOnTheWay : AppStrings.areaUnavailable,
-      subtitle: lookup
-          ? (controller.spotHomes.value > 0
-                ? 'We found ${controller.spotHomes.value} '
-                      '${controller.spotHomes.value == 1 ? 'home' : 'homes'} '
-                      'within 150 m of this address. After you finish setup '
-                      'they appear on your home screen with their recorded '
-                      'owners.'
-                : AppStrings.lookupAfterSetup)
-          : "We don't have household data around this address yet. "
-                '${AppStrings.areaComingSoon}',
-      body: [
-        Container(
-          key: const ValueKey('preview-unavailable'),
-          padding: EdgeInsets.all(20.r),
-          decoration: BoxDecoration(
-            color: AppColors.surface,
-            borderRadius: BorderRadius.circular(18.r),
-            border: Border.all(color: AppColors.border),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                Icons.travel_explore_rounded,
-                size: 44.r,
-                color: AppColors.primaryNavy,
-              ),
-              SizedBox(height: 12.h),
-              if (!lookup)
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: 12.w,
-                    vertical: 6.h,
-                  ),
-                  decoration: BoxDecoration(
-                    color: prayedGreenLight,
-                    borderRadius: BorderRadius.circular(20.r),
-                  ),
-                  child: Text(
-                    AppStrings.areasAvailable,
-                    textAlign: TextAlign.center,
-                    style: AppTypography.label(
-                      color: prayedGreen,
-                      fontSize: 12.5.sp,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
-              SizedBox(height: 12.h),
-              Text(
-                lookup
-                    ? 'To change this address later, contact support.'
-                    : 'You can finish setup now. Your neighbors appear as '
-                          'soon as your area is added. To change this address '
-                          'later, contact support.',
-                textAlign: TextAlign.center,
-                style: AppTypography.body(
-                  color: AppColors.textSecondary,
-                  fontSize: 13.sp,
-                  height: 1.4,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-      actions: [
-        const _FixedLocationNote(),
-        AppPrimaryButton(
-          key: const ValueKey('confirm-home'),
-          label: 'Finish setup',
-          isLoading: controller.isSubmitting.value,
-          onPressed: controller.confirmLocation,
-        ),
-        _secondaryButton(
-          'Change address',
-          () => controller.goToStep(0),
-          key: const ValueKey('change-address'),
         ),
       ],
     );
@@ -981,7 +441,7 @@ class _AddressField extends StatelessWidget {
                     fontWeight: FontWeight.w600,
                   ),
                   decoration: InputDecoration(
-                    hintText: 'e.g. House 12, Road 5, Demra, Dhaka',
+                    hintText: 'e.g. 123 Main St, Paterson, NJ 07505',
                     hintStyle: AppTypography.body(
                       color: AppColors.textSecondary,
                       fontSize: 13.5.sp,
@@ -1125,11 +585,20 @@ class _FixedLocationNote extends StatelessWidget {
   }
 }
 
-/// Asks for a home-level spot when a city, ZIP or street was picked.
-class _ExactSpotNote extends StatelessWidget {
-  const _ExactSpotNote({required this.text, super.key});
+/// One line about the address check (with an optional action).
+class _CheckNote extends StatelessWidget {
+  const _CheckNote({
+    required this.icon,
+    required this.text,
+    this.iconColor = const Color(0xFF9A6B00),
+    this.action,
+    super.key,
+  });
 
+  final IconData icon;
   final String text;
+  final Color iconColor;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -1137,18 +606,13 @@ class _ExactSpotNote extends StatelessWidget {
       margin: EdgeInsets.only(top: 10.h),
       padding: EdgeInsets.all(10.r),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF7E6),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(12.r),
-        border: Border.all(color: const Color(0xFFF2D49B)),
+        border: Border.all(color: AppColors.border),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            Icons.home_outlined,
-            size: 18.r,
-            color: const Color(0xFF9A6B00),
-          ),
+          Icon(icon, size: 18.r, color: iconColor),
           SizedBox(width: 8.w),
           Expanded(
             child: Text(
@@ -1159,6 +623,7 @@ class _ExactSpotNote extends StatelessWidget {
               ),
             ),
           ),
+          ?action,
         ],
       ),
     );

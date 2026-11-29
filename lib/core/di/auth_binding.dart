@@ -1,5 +1,4 @@
 import 'package:get/get.dart';
-import 'package:gps_cielo/core/data/household_repository.dart';
 import 'package:gps_cielo/core/services/location_service.dart';
 import 'package:gps_cielo/features/auth/domain/services/auth_service.dart';
 import 'package:gps_cielo/features/auth/presentation/controllers/auth_controller.dart';
@@ -75,7 +74,6 @@ class LocationSetupBinding extends Bindings {
         Get.find<AuthService>(),
         Get.find<AuthController>(),
         Get.find<LocationService>(),
-        Get.find<HouseholdRepository>(),
       ),
     );
   }
