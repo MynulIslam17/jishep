@@ -66,7 +66,7 @@ void main() {
       find.text('Set your address to see your neighborhood map'),
       findsOneWidget,
     );
-    expect(find.text('Nearest 10 homes'), findsOneWidget);
+    expect(find.text('10 homes within 150 m'), findsOneWidget);
     expect(find.text('10 households \u00b7 0 prayed'), findsOneWidget);
     expect(find.text('10 to pray'), findsOneWidget);
     expect(find.text('0 prayed this round'), findsOneWidget);

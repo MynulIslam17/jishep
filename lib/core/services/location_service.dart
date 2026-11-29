@@ -24,11 +24,18 @@ class ResolvedLocation {
   final double longitude;
   final LocationSource source;
 
+  /// The point is one home (a house-number address, the device GPS or a
+  /// pin the user placed). False for a city, ZIP or street, whose point is
+  /// the middle of that area: neighbors are the 10 homes within 150 m of
+  /// it, so downtown centres often have none.
+  final bool exact;
+
   const ResolvedLocation({
     required this.address,
     required this.latitude,
     required this.longitude,
     this.source = LocationSource.manual,
+    this.exact = true,
   });
 
   bool get hasAddress => address.trim().isNotEmpty;
@@ -41,6 +48,7 @@ class ResolvedLocation {
     latitude: latitude,
     longitude: longitude,
     source: source,
+    exact: exact,
   );
 }
 
@@ -216,6 +224,7 @@ class LocationService {
             address: trimmed,
             latitude: results.first.latitude,
             longitude: results.first.longitude,
+            exact: results.first.exact,
           );
         }
       } on AddressSearchException {

@@ -69,7 +69,7 @@ class OwnerDiscoveryService {
     final result = await FirebaseFunctions.instanceFor(region: 'us-central1')
         .httpsCallable(
           'discoverOwners',
-          // Up to ~80 property lookups on the server.
+          // Up to ~20 property lookups on the server.
           options: HttpsCallableOptions(timeout: const Duration(seconds: 150)),
         )
         .call<Map<Object?, Object?>>(data);
@@ -80,7 +80,7 @@ class OwnerDiscoveryService {
   Future<OwnerDiscoveryResult> discover({
     required double latitude,
     required double longitude,
-    int target = 50,
+    int target = 10,
   }) async {
     final data = await _call({
       'latitude': latitude,
@@ -240,7 +240,7 @@ class OwnerArea implements AreaSearch {
     required this.service,
     required this.latitude,
     required this.longitude,
-    this.target = 50,
+    this.target = 10,
     this.pendingRetries = 2,
     this.retryDelay = const Duration(seconds: 3),
   });

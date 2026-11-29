@@ -24,7 +24,9 @@ HouseholdModel household(
 
 void main() {
   group('PrayerListService.buildPlan', () {
-    final now = DateTime(2026, 9, 17, 15);
+    // 15:00 and 09:00 in the prayer day's time zone (UTC-6), so "today"
+    // does not depend on the machine's time zone.
+    final now = DateTime.utc(2026, 9, 17, 21);
     List<int> numbers(PrayerPlan plan) =>
         plan.today.map((h) => h.number).toList();
 
@@ -45,7 +47,7 @@ void main() {
       final plan = PrayerListService.buildPlan(
         [
           household(1, isPrayed: true, prayedAt: DateTime(2026, 9, 10)),
-          household(2, isPrayed: true, prayedAt: DateTime(2026, 9, 17, 9)),
+          household(2, isPrayed: true, prayedAt: DateTime.utc(2026, 9, 17, 15)),
           household(3),
           household(4),
         ],
@@ -81,7 +83,7 @@ void main() {
       // Goal 10/day, 5 already prayed today, 20 neighbors.
       final homes = [
         for (var i = 1; i <= 5; i++)
-          household(i, isPrayed: true, prayedAt: DateTime(2026, 9, 17, 9)),
+          household(i, isPrayed: true, prayedAt: DateTime.utc(2026, 9, 17, 15)),
         for (var i = 6; i <= 20; i++) household(i),
       ];
 

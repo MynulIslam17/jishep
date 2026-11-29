@@ -93,6 +93,27 @@ void main() {
       expect(results.first.longitude, -74.043);
     });
 
+    test('only a mapped house number is an exact spot (city, ZIP, street are not)', () {
+      final results = PhotonAddressProvider.parse({
+        'features': [
+          feature({
+            'type': 'house',
+            'housenumber': '168',
+            'street': 'Main Street',
+            'city': 'Hackensack',
+          }),
+          feature({'type': 'city', 'name': 'San Francisco', 'state': 'California'}),
+          feature({'type': 'other', 'name': '94102', 'postcode': '94102', 'city': 'San Francisco'}),
+          feature({'type': 'street', 'name': 'Post Street', 'city': 'San Francisco'}),
+        ],
+      }, query: '571 Post');
+      expect(results.map((r) => r.exact).toList(), [true, false, false, false]);
+      // A typed number on a street result still points at the street middle.
+      expect(results[3].title, '571 Post Street');
+      expect(results[1].toResolvedLocation().exact, isFalse);
+      expect(results[0].toResolvedLocation().exact, isTrue);
+    });
+
     test('formats Bangladesh district, region, postcode and country', () {
       final results = PhotonAddressProvider.parse({
         'features': [

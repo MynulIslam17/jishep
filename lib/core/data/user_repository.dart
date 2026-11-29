@@ -140,11 +140,14 @@ class UserRepository {
     }
   }
 
-  /// The user's own Contact Support messages.
+  /// The user's own Contact Support tickets and older messages.
   Future<void> _deleteSupportMessages(String uid) async {
-    final messages = _db
-        .collection(FirestorePaths.supportMessages)
-        .where('uid', isEqualTo: uid);
+    await _deleteOwnSupport(FirestorePaths.supportTickets, uid);
+    await _deleteOwnSupport(FirestorePaths.supportMessages, uid);
+  }
+
+  Future<void> _deleteOwnSupport(String collection, String uid) async {
+    final messages = _db.collection(collection).where('uid', isEqualTo: uid);
     try {
       while (true) {
         final page = await messages.limit(400).get();
@@ -161,17 +164,90 @@ class UserRepository {
     }
   }
 
-  Future<void> sendSupportMessage({
+  /// Saves a Contact Support ticket (`support_tickets/{id}`). A Cloud
+  /// Function emails it to the church office and records the delivery on
+  /// the ticket (`emailStatus`). The ticket id is created here, so a retried
+  /// tap can never save the same ticket twice; the server's rate limit
+  /// (`support_rate/{uid}`: one per minute, five per day) is written in the
+  /// same transaction. Throws [SupportLimitException] when over a limit.
+  Future<String> sendSupportTicket({
     required String uid,
     required String email,
     required String message,
-  }) {
-    return _db.collection(FirestorePaths.supportMessages).add({
-      'uid': uid,
-      'email': email,
-      'message': message,
-      'status': 'open',
-      'createdAt': FieldValue.serverTimestamp(),
+    String? name,
+    String? phone,
+    String? subject,
+    String? platform,
+    String? ticketId,
+  }) async {
+    final ticket = ticketId == null
+        ? _db.collection(FirestorePaths.supportTickets).doc()
+        : _db.collection(FirestorePaths.supportTickets).doc(ticketId);
+    final rateRef = _db.collection(FirestorePaths.supportRate).doc(uid);
+    await _db.runTransaction((tx) async {
+      final rate = await tx.get(rateRef);
+      final now = DateTime.now().toUtc();
+      final today = now.toIso8601String().substring(0, 10);
+      final last = rate.data()?['lastAt'];
+      final lastAt = last is Timestamp ? last.toDate().toUtc() : null;
+      if (lastAt != null && now.difference(lastAt).inSeconds < 65) {
+        throw const SupportLimitException(
+          'Please wait a minute before sending another message.',
+        );
+      }
+      final sameDay = rate.data()?['day'] == today;
+      final count = sameDay ? ((rate.data()?['count'] as num?) ?? 0) : 0;
+      if (count >= 5) {
+        throw const SupportLimitException(
+          "You've sent 5 messages today. Please try again tomorrow, or "
+          'email office@gaccchurch.org.',
+        );
+      }
+      String? opt(String? v) =>
+          v == null || v.trim().isEmpty ? null : v.trim();
+      tx.set(ticket, {
+        'uid': uid,
+        'email': email,
+        'name': ?opt(name),
+        'phone': ?opt(phone),
+        'subject': ?opt(subject),
+        'message': message,
+        'platform': ?opt(platform),
+        'status': 'open',
+        'emailStatus': 'pending',
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      tx.set(rateRef, {
+        'lastAt': FieldValue.serverTimestamp(),
+        'day': today,
+        'count': count + 1,
+      });
     });
+    return ticket.id;
   }
+
+  /// The ticket's delivery state as the server records it: `pending`,
+  /// `sending`, `sent`, `failed` or `gave_up`. Emits until [timeout], or
+  /// until the email was sent or given up.
+  Stream<String> watchSupportDelivery(
+    String ticketId, {
+    Duration timeout = const Duration(seconds: 20),
+  }) {
+    return _db
+        .collection(FirestorePaths.supportTickets)
+        .doc(ticketId)
+        .snapshots()
+        .map((s) => s.data()?['emailStatus']?.toString() ?? 'pending')
+        .timeout(timeout, onTimeout: (sink) => sink.close());
+  }
+}
+
+/// Contact Support refused for spam protection (too soon / too many).
+class SupportLimitException implements Exception {
+  const SupportLimitException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }

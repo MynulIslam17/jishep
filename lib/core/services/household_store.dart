@@ -14,6 +14,7 @@ import 'package:gps_cielo/core/models/user_model.dart';
 import 'package:gps_cielo/core/utils/firebase_error_mapper.dart';
 import 'package:gps_cielo/core/utils/follow_up_date.dart';
 import 'package:gps_cielo/core/utils/geohash.dart';
+import 'package:gps_cielo/core/utils/prayer_day.dart';
 import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/core/utils/show_snackbar.dart';
 import 'package:gps_cielo/features/notifications/data/models/notification_model.dart';
@@ -103,6 +104,43 @@ class HouseholdStore extends GetxService {
   /// history existed have no event but each was at least one prayer.
   final prayersOffered = 0.obs;
   int _prayerEvents = 0;
+
+  /// New prayers counted today (server-enforced limit
+  /// [PrayerDay.dailyLimit]); read from `prayer_days/{today}`.
+  final prayersToday = 0.obs;
+  String _prayersDay = '';
+
+  /// New prayers still allowed today.
+  int get prayersLeftToday {
+    _rollPrayerDay();
+    return (PrayerDay.dailyLimit - prayersToday.value).clamp(
+      0,
+      PrayerDay.dailyLimit,
+    );
+  }
+
+  /// A new prayer day started: nothing is counted yet.
+  void _rollPrayerDay() {
+    final day = PrayerDay.key();
+    if (day != _prayersDay) {
+      _prayersDay = day;
+      prayersToday.value = 0;
+    }
+  }
+
+  Future<void> _loadPrayersToday() async {
+    final uid = _uid;
+    if (uid == null) return;
+    try {
+      final day = PrayerDay.key();
+      final n = await _repository.countPrayersToday(uid);
+      if (uid != _uid) return;
+      _prayersDay = day;
+      prayersToday.value = n;
+    } catch (_) {
+      // Unknown: the server still enforces the limit on save.
+    }
+  }
 
   /// Server-side totals of the user's statuses (`all`, `isPrayed`,
   /// `isVisited`, `isInvited`, `hasFollowUp`), kept current locally.
@@ -249,6 +287,7 @@ class HouseholdStore extends GetxService {
           )
           .listen(_onStatusChanges, onError: (Object _) {});
       unawaited(refreshCounts());
+      unawaited(_loadPrayersToday());
       unawaited(_loadOwnerNames(user.id));
     }
 
@@ -316,7 +355,13 @@ class HouseholdStore extends GetxService {
     if (uid == null || id == null || !_roundKnown) return;
     if (key == null || search == null || lat == null || lon == null) return;
     if (key.latitude != lat || key.longitude != lon) return;
-    if (search is OwnerArea && !search.isSettled) return;
+    final source = _source(search);
+    if (source is OwnerArea && !source.isSettled) return;
+    if (source is OwnerOverlayArea &&
+        source.ownersOnly &&
+        !source.owners.isSettled) {
+      return;
+    }
     if (search.isUnavailable || _homeRecords.isEmpty || _savedRadius <= 0) {
       return;
     }
@@ -336,6 +381,20 @@ class HouseholdStore extends GetxService {
             roundMoveMeters) {
       // A new saved home: its own nearest homes.
       members = _homeRecords.take(_savedRadius).toList();
+    } else if (_outsideLimits(current)) {
+      // A round fixed before the neighborhood limits (up to 50 homes, any
+      // distance): keep its homes that fit, then the nearest others.
+      members = [
+        for (final m in current.members)
+          if (haversineMeters(lat, lon, m.latitude, m.longitude) <=
+              SearchRange.maxNeighborMeters)
+            m,
+      ].take(_savedRadius).toList();
+      final have = {for (final m in members) m.id};
+      for (final r in _homeRecords) {
+        if (members.length >= _savedRadius) break;
+        if (have.add(r.id)) members.add(r);
+      }
     } else if (current.target != null && current.target != _savedRadius) {
       // A new Settings count: keep the round's homes, then add the
       // nearest others up to the new count.
@@ -362,6 +421,23 @@ class HouseholdStore extends GetxService {
     } catch (_) {
       // Rules without prayer_rounds: fixed on this device for the session.
     }
+  }
+
+  /// More homes than the neighborhood allows, or a home beyond its radius.
+  bool _outsideLimits(PrayerRound round) {
+    final lat = _savedLatitude;
+    final lon = _savedLongitude;
+    if (lat == null || lon == null) return false;
+    // Only where the source applies the limits (cell households); the km
+    // range search never does, so its rounds would be re-fixed every load.
+    if (_homeSearch is! NeighborhoodLimitArea) return false;
+    if (round.members.length > SearchRange.maxNeighbors) return true;
+    return round.members.any(
+      (m) =>
+          !(m.latitude == 0 && m.longitude == 0) &&
+          haversineMeters(lat, lon, m.latitude, m.longitude) >
+              SearchRange.maxNeighborMeters,
+    );
   }
 
   /// The homes for the next round: exactly this round's homes (the same
@@ -502,7 +578,7 @@ class HouseholdStore extends GetxService {
     _homeSearch = search;
     _homeRecords = search.records;
     _rememberOwners(_homeRecords);
-    if (search is OwnerOverlayArea) _rememberOwners(search.owners.records);
+    _rememberSourceOwners(search);
     _homeIds = {for (final r in _homeRecords) r.id};
     homeUnavailable.value = search.isUnavailable;
     homeSourceNote.value = _noteOf(search);
@@ -573,6 +649,8 @@ class HouseholdStore extends GetxService {
     visitedCount.value = 0;
     prayersOffered.value = 0;
     _prayerEvents = 0;
+    prayersToday.value = 0;
+    _prayersDay = '';
     _round = null;
     _roundId = null;
     _roundKnown = false;
@@ -630,7 +708,18 @@ class HouseholdStore extends GetxService {
     }
   }
 
-  static String? _noteOf(AreaSearch search) => switch (search) {
+  /// Owner names from the owner lookup behind the list (Follow-up keeps
+  /// the name for homes no longer on screen).
+  void _rememberSourceOwners(AreaSearch search) {
+    final source = _source(search);
+    if (source is OwnerOverlayArea) _rememberOwners(source.owners.records);
+  }
+
+  /// The source behind the neighborhood limits (owner notes, names).
+  static AreaSearch _source(AreaSearch search) =>
+      search is NeighborhoodLimitArea ? search.inner : search;
+
+  static String? _noteOf(AreaSearch search) => switch (_source(search)) {
     OwnerArea s => s.sourceNote,
     OwnerOverlayArea s => s.sourceNote,
     _ => null,
@@ -639,7 +728,7 @@ class HouseholdStore extends GetxService {
   void _publishArea(AreaSearch search) {
     _records = search.records;
     _rememberOwners(_records);
-    if (search is OwnerOverlayArea) _rememberOwners(search.owners.records);
+    _rememberSourceOwners(search);
     areaSourceNote.value = _noteOf(search);
     areaComplete.value = search.isComplete;
     areaUnavailable.value = search.isUnavailable;
@@ -854,6 +943,18 @@ class HouseholdStore extends GetxService {
         HouseholdModel.prayedInCycle(previous, cycleStartedAt.value);
     final becamePrayed = updated.isPrayed && !wasPrayedInCycle;
     final firstPrayer = becamePrayed && previous?['isPrayed'] != true;
+    // Daily prayer limit (enforced by the server): refuse a third prayer
+    // up front instead of showing it and taking it back.
+    if (becamePrayed && prayersLeftToday <= 0) {
+      SnackbarService.showInfo(PrayerDay.limitTitle, PrayerDay.limitMessage);
+      return;
+    }
+    // Undoing a prayer made today gives its place back (server too).
+    final unprayedToday =
+        !updated.isPrayed &&
+        wasPrayedInCycle &&
+        current != null &&
+        current.prayedOn(DateTime.now());
     final becameFollowUp =
         updated.hasFollowUp && !(current?.hasFollowUp ?? false);
     final nameChanged =
@@ -918,6 +1019,15 @@ class HouseholdStore extends GetxService {
         if (becameFollowUp) _notifyFollowUpScheduled(updated);
       } catch (_) {}
       await write;
+      _rollPrayerDay();
+      if (becamePrayed) {
+        prayersToday.value = math.min(
+          PrayerDay.dailyLimit,
+          prayersToday.value + 1,
+        );
+      } else if (unprayedToday) {
+        prayersToday.value = math.max(0, prayersToday.value - 1);
+      }
     } catch (error) {
       _countChange(next, previous);
       if (eventDelta != 0) _countPrayerEvent(-eventDelta);
@@ -927,6 +1037,12 @@ class HouseholdStore extends GetxService {
         _statuses[updated.id] = previous;
       }
       _rebuild();
+      if (error is DailyPrayerLimitException) {
+        _rollPrayerDay();
+        prayersToday.value = PrayerDay.dailyLimit;
+        SnackbarService.showInfo(PrayerDay.limitTitle, PrayerDay.limitMessage);
+        return;
+      }
       SnackbarService.showError(
         'Could not save',
         FirebaseErrorMapper.message(error),
@@ -946,7 +1062,11 @@ class HouseholdStore extends GetxService {
       _statusFetched.add(id);
     });
     _rebuild();
-    if (remote) unawaited(refreshCounts());
+    if (remote) {
+      unawaited(refreshCounts());
+      // A prayer from another device counts toward today's limit too.
+      unawaited(_loadPrayersToday());
+    }
   }
 
   static bool _sameFlags(Map<String, dynamic> a, Map<String, dynamic> b) {

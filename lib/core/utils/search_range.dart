@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:gps_cielo/core/config/feature_flags.dart';
+import 'package:gps_cielo/core/utils/prayer_day.dart';
 import 'package:latlong2/latlong.dart';
 
 /// Search preferences (Settings > Prayer preferences):
@@ -12,12 +13,20 @@ import 'package:latlong2/latlong.dart';
 ///    neighborhood is simply the nearest homes and no range is shown
 ///    ([userChoosesRange]).
 abstract final class SearchRange {
+  /// A neighborhood is at most [maxNeighbors] homes, all within
+  /// [maxNeighborMeters] of the saved home (client requirement; the server
+  /// enforces the same limits in `discoverOwners`). Fewer homes are shown
+  /// as they are, never padded.
+  static const int maxNeighbors = 10;
+  static const double maxNeighborMeters = 150;
+
   /// Household counts offered (Settings default and Home filter).
-  static const List<int> options = [5, 10, 15, 20, 25, 50];
+  static const List<int> options = [5, maxNeighbors];
 
   /// The neighborhood size given to new accounts, and used when a stored
-  /// count is missing. Existing accounts keep their saved `radiusHomes`.
-  static const int defaultHomes = 50;
+  /// count is missing. Saved counts above the maximum (older versions
+  /// offered up to 50) snap to it.
+  static const int defaultHomes = maxNeighbors;
 
   /// Whether the user picks a search range in km. False with cell
   /// households: the neighborhood is "the nearest N homes", and the range
@@ -29,10 +38,20 @@ abstract final class SearchRange {
   static String neighborhoodSummary(int homes, double rangeKm) =>
       userChoosesRange
       ? '$homes homes within ${formatKm(rangeKm)}'
-      : 'Nearest $homes homes';
+      : 'Nearest $homes homes within ${formatDistance(maxNeighborMeters)}';
 
-  /// Daily prayer goals offered (Settings > Prayer preferences).
-  static const List<int> goalOptions = [3, 5, 10, 15];
+  /// Daily prayer goals offered (Settings > Prayer preferences): never
+  /// above the server's daily prayer limit.
+  static const List<int> goalOptions = [1, PrayerDay.dailyLimit];
+
+  /// The goal for new accounts and for saved goals above the limit.
+  static const int defaultGoal = PrayerDay.dailyLimit;
+
+  /// Snaps a stored daily goal (older versions offered 3–15) to 1..limit.
+  static int normalizeGoal(int? goal) {
+    if (goal == null || goal <= 0) return defaultGoal;
+    return goal.clamp(1, PrayerDay.dailyLimit);
+  }
 
   /// A daily goal can never be more than the homes in the neighborhood
   /// (you cannot pray for 15 different neighbors a day among 10). Returns
@@ -144,10 +163,11 @@ abstract final class SearchRange {
   }) {
     if (!userChoosesRange) rangeKm = null;
     if (rangeKm == null) {
+      final within = 'within ${formatDistance(maxNeighborMeters)}';
       if (shown > 0 && shown < requested) {
-        return '$shown ${shown == 1 ? 'home' : 'homes'} nearby';
+        return '$shown ${shown == 1 ? 'home' : 'homes'} $within';
       }
-      return 'Nearest $requested homes';
+      return 'Nearest $requested homes $within';
     }
     final within = 'within ${formatKm(rangeKm)}';
     if (shown == 0) return 'No homes $within';

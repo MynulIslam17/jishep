@@ -11,38 +11,71 @@ void main() {
     () => FeatureFlags.useCellHouseholds = FeatureFlags.cellHouseholdsDefault,
   );
 
-  test('household counts: 5 to 25, then 50 (the largest)', () {
-    expect(SearchRange.options, [5, 10, 15, 20, 25, 50]);
-    expect(SearchRange.maxHomes, 50);
-    expect(SearchRange.defaultHomes, 50);
+  test('household counts: 5 or 10 (the neighborhood maximum)', () {
+    expect(SearchRange.options, [5, 10]);
+    expect(SearchRange.maxNeighbors, 10);
+    expect(SearchRange.maxNeighborMeters, 150);
+    expect(SearchRange.maxHomes, 10);
+    expect(SearchRange.defaultHomes, 10);
   });
 
   test('normalize snaps stored values to a slider option', () {
-    expect(SearchRange.normalize(null), 50);
-    expect(SearchRange.normalize(0), 50);
-    expect(SearchRange.normalize(-3), 50);
+    expect(SearchRange.normalize(null), 10);
+    expect(SearchRange.normalize(0), 10);
+    expect(SearchRange.normalize(-3), 10);
     expect(SearchRange.normalize(1), 5);
     expect(SearchRange.normalize(5), 5);
+    expect(SearchRange.normalize(7), 5);
+    expect(SearchRange.normalize(8), 10);
     expect(SearchRange.normalize(12), 10);
-    expect(SearchRange.normalize(13), 15);
-    expect(SearchRange.normalize(25), 25);
-    expect(SearchRange.normalize(30), 25);
-    expect(SearchRange.normalize(40), 50);
-    expect(SearchRange.normalize(50), 50);
-    expect(SearchRange.normalize(200), 50);
+    // Older versions offered up to 50: snapped to the maximum.
+    expect(SearchRange.normalize(25), 10);
+    expect(SearchRange.normalize(50), 10);
+    expect(SearchRange.normalize(200), 10);
   });
 
-  test('profiles keep a saved count; new profiles get 50', () {
+  test('profiles keep a saved count within the limit; new profiles get 10', () {
     UserModel read(Object? radius) =>
         UserModel.fromJson({'id': 'alice', 'radiusHomes': ?radius});
-    expect(read(10).radiusHomes, 10); // existing users keep theirs
-    expect(read(15).radiusHomes, 15);
-    expect(read(25).radiusHomes, 25);
-    expect(read(50).radiusHomes, 50);
-    expect(read(100).radiusHomes, 50);
-    expect(read(null).radiusHomes, 50);
+    expect(read(5).radiusHomes, 5); // existing users keep theirs
+    expect(read(10).radiusHomes, 10);
+    // Old saved preferences above the limit snap to it.
+    expect(read(15).radiusHomes, 10);
+    expect(read(25).radiusHomes, 10);
+    expect(read(50).radiusHomes, 10);
+    expect(read(100).radiusHomes, 10);
+    expect(read(null).radiusHomes, 10);
     final created = UserModel(id: 'new', fullName: 'N', email: 'n@x.com');
-    expect(created.toFirestore()['radiusHomes'], 50);
+    expect(created.toFirestore()['radiusHomes'], 10);
+  });
+
+  test('daily goals: 1 or 2 (the daily prayer limit)', () {
+    expect(SearchRange.goalOptions, [1, 2]);
+    expect(SearchRange.defaultGoal, 2);
+    expect(SearchRange.normalizeGoal(null), 2);
+    expect(SearchRange.normalizeGoal(0), 2);
+    expect(SearchRange.normalizeGoal(1), 1);
+    expect(SearchRange.normalizeGoal(2), 2);
+    expect(SearchRange.normalizeGoal(15), 2);
+  });
+
+  test('old saved preferences: 50 homes → 10, daily goal 15 → 2', () {
+    final user = UserModel.fromJson({
+      'id': 'old',
+      'radiusHomes': 50,
+      'dailyPrayerTarget': 15,
+    });
+    expect(user.radiusHomes, 10);
+    expect(user.dailyPrayerTarget, 2);
+    expect(user.toFirestore()['radiusHomes'], 10);
+    expect(user.toFirestore()['dailyPrayerTarget'], 2);
+    final fresh = UserModel.fromJson({'id': 'new'});
+    expect(fresh.radiusHomes, 10);
+    expect(fresh.dailyPrayerTarget, 2);
+    expect(
+      UserModel(id: 'n', fullName: 'N', email: 'n@x.com').dailyPrayerTarget,
+      2,
+    );
   });
 
   test('distances are rounded up so every home is inside', () {
@@ -113,8 +146,12 @@ void main() {
       SearchRange.label(shown: 0, requested: 10, rangeKm: 2),
       'No homes within 2 km',
     );
-    expect(SearchRange.label(shown: 0, requested: 10), 'Nearest 10 homes');
-    expect(SearchRange.label(shown: 12, requested: 50), '12 homes nearby');
+    expect(
+      SearchRange.label(shown: 0, requested: 10),
+      'Nearest 10 homes within 150 m',
+    );
+    expect(SearchRange.label(shown: 4, requested: 10), '4 homes within 150 m');
+    expect(SearchRange.formatDistance(150), '150 m');
     expect(SearchRange.neighborhoodSummary(10, 5), '10 homes within 5 km');
   });
 
@@ -124,21 +161,24 @@ void main() {
       () => FeatureFlags.useCellHouseholds = FeatureFlags.cellHouseholdsDefault,
     );
 
-    test('labels never mention a distance', () {
+    test('labels never mention a km range, only the 150 m limit', () {
       expect(SearchRange.userChoosesRange, isFalse);
       expect(
-        SearchRange.label(shown: 50, requested: 50, rangeKm: 5),
-        'Nearest 50 homes',
+        SearchRange.label(shown: 10, requested: 10, rangeKm: 5),
+        'Nearest 10 homes within 150 m',
       );
       expect(
-        SearchRange.label(shown: 12, requested: 50, rangeKm: 5),
-        '12 homes nearby',
+        SearchRange.label(shown: 4, requested: 10, rangeKm: 5),
+        '4 homes within 150 m',
       );
       expect(
-        SearchRange.label(shown: 1, requested: 50, rangeKm: 5),
-        '1 home nearby',
+        SearchRange.label(shown: 1, requested: 10, rangeKm: 5),
+        '1 home within 150 m',
       );
-      expect(SearchRange.neighborhoodSummary(50, 5), 'Nearest 50 homes');
+      expect(
+        SearchRange.neighborhoodSummary(10, 5),
+        'Nearest 10 homes within 150 m',
+      );
     });
   });
 }

@@ -9,6 +9,10 @@ class SnackbarService {
 
   static const Duration _duration = Duration(seconds: 3);
   static bool _isShowing = false;
+
+  /// The last message asked for (also in tests, where nothing is shown).
+  @visibleForTesting
+  static String? lastMessage;
   static Timer? _resetTimer;
 
   static void showSuccess(String title, String message) {
@@ -44,6 +48,7 @@ class SnackbarService {
     required Color accent,
     required IconData icon,
   }) {
+    lastMessage = message;
     if (Get.testMode) return;
     if (_isShowing || Get.isSnackbarOpen) return;
 
@@ -100,7 +105,7 @@ class SnackbarService {
                                 const SizedBox(height: 2),
                                 Text(
                                   message,
-                                  maxLines: 2,
+                                  maxLines: 3,
                                   overflow: TextOverflow.ellipsis,
                                   style: AppTypography.body(
                                     color: AppColors.textSecondary,

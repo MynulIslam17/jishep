@@ -6,7 +6,8 @@
 //   melissa_usage/{day}/users/{uid} counters;
 //   discovery_jobs/u_{uid}_* (per-user discovery locks);
 //   primary_locations/{uid} (the server's pinned home);
-//   the uid in discovery_queue requesters (pending lookups).
+//   the uid in discovery_queue requesters (pending lookups);
+//   the user's Contact Support tickets and their rate-limit counter.
 // Shared (licensed) property data is not personal and is kept.
 const { FieldPath } = require('firebase-admin/firestore');
 const { removeRequester } = require('./queue');
@@ -37,7 +38,16 @@ async function cleanupUser(db, uid) {
   if (jobs.size) await batch.commit();
   // Pending discovery queue: drop this user from waiting jobs.
   const queued = await removeRequester(db, uid);
-  return { users: 1, counters, jobs: jobs.size, queued };
+  let tickets = 0;
+  for (const name of ['support_tickets', 'support_messages']) {
+    const own = await db.collection(name).where('uid', '==', uid).get();
+    const b = db.batch();
+    own.docs.forEach((d) => b.delete(d.ref));
+    if (own.size) await b.commit();
+    tickets += own.size;
+  }
+  await db.collection('support_rate').doc(uid).delete();
+  return { users: 1, counters, jobs: jobs.size, queued, tickets };
 }
 
 module.exports = { cleanupUser };

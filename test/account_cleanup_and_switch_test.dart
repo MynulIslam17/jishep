@@ -8,23 +8,30 @@ import 'package:gps_cielo/shared/widgets/inputs/app_segmented_switch.dart';
 
 void main() {
   group('deleteUserData', () {
-    test('removes the user\'s support messages and keeps others', () async {
+    test('removes the user\'s support tickets and messages, keeps others', () async {
       final db = FakeFirebaseFirestore();
       await db.collection('users').doc('me').set({'fullName': 'Me'});
       await db.collection('users/me/household_status').doc('h1').set({
         'isPrayed': true,
       });
-      await UserRepository(
-        firestore: db,
-      ).sendSupportMessage(uid: 'me', email: 'a@b.c', message: 'hi');
-      await UserRepository(
-        firestore: db,
-      ).sendSupportMessage(uid: 'other', email: 'x@y.z', message: 'yo');
+      await UserRepository(firestore: db).sendSupportTicket(
+        uid: 'me',
+        email: 'a@b.c',
+        message: 'hello there office',
+      );
+      await UserRepository(firestore: db).sendSupportTicket(
+        uid: 'other',
+        email: 'x@y.z',
+        message: 'another message',
+      );
+      // An older app version's message.
+      await db.collection('support_messages').add({'uid': 'me'});
 
       await UserRepository(firestore: db).deleteUserData('me');
 
-      final left = await db.collection('support_messages').get();
+      final left = await db.collection('support_tickets').get();
       expect(left.docs.map((d) => d['uid']), ['other']);
+      expect((await db.collection('support_messages').get()).docs, isEmpty);
       expect((await db.collection('users').doc('me').get()).exists, isFalse);
       expect(
         (await db.collection('users/me/household_status').get()).docs,

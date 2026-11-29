@@ -13,84 +13,93 @@ void main() {
     () => FeatureFlags.useCellHouseholds = FeatureFlags.cellHouseholdsDefault,
   );
 
-  testWidgets('saves the daily target, number of households and the range', (
-    tester,
-  ) async {
+  Future<void> pumpInline(
+    WidgetTester tester, {
+    required int initialTarget,
+    required int initialRadius,
+    required double initialRangeKm,
+    required void Function(int, int, double) onSave,
+  }) async {
     tester.view.physicalSize = const Size(400, 1400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    (int, int, double)? saved;
     await tester.pumpWidget(
       ScreenUtilInit(
         designSize: const Size(400, 1400),
         builder: (_, _) => MaterialApp(
           home: Scaffold(
             body: ProfilePrayerPreferencesBottomSheet(
-              initialTarget: 5,
-              initialRadius: 10,
-              initialRangeKm: 5,
-              onSavePreferences: (target, homes, km) =>
-                  saved = (target, homes, km),
+              initialTarget: initialTarget,
+              initialRadius: initialRadius,
+              initialRangeKm: initialRangeKm,
+              onSavePreferences: onSave,
             ),
           ),
         ),
       ),
     );
+  }
+
+  testWidgets('saves the daily target, number of households and the range', (
+    tester,
+  ) async {
+    (int, int, double)? saved;
+    await pumpInline(
+      tester,
+      initialTarget: 1,
+      initialRadius: 5,
+      initialRangeKm: 5,
+      onSave: (target, homes, km) => saved = (target, homes, km),
+    );
 
     expect(find.text('Within 5 km'), findsOneWidget);
-    expect(find.text('Nearest 10 homes'), findsOneWidget);
+    expect(find.text('Up to 5 homes within 150 m'), findsOneWidget);
 
     // Range: 5 km -> 2 km.
     await tester.tap(find.byKey(const ValueKey('range-km-2.0')));
     await tester.pump();
     expect(find.text('Within 2 km'), findsOneWidget);
 
-    // Households: 10 -> 25.
-    await tester.tap(find.byKey(const ValueKey('homes-25')));
+    // Households: 5 -> 10 (the neighborhood maximum).
+    await tester.tap(find.byKey(const ValueKey('homes-10')));
     await tester.pump();
-    expect(find.text('Nearest 25 homes'), findsOneWidget);
+    expect(find.text('Up to 10 homes within 150 m'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('goal-10')));
+    // Goal: 1 -> 2 (the daily prayer limit).
+    await tester.tap(find.byKey(const ValueKey('goal-2')));
     await tester.pump();
     expect(
       find.text(
-        "At 10 a day you'll pray for all 25 neighbors in about 3 days. "
+        "At 2 a day you'll pray for all 10 neighbors in about 5 days. "
         'Then a new round starts.',
       ),
       findsOneWidget,
     );
     await tester.tap(find.text('Save Preferences'));
     await tester.pump();
-    expect(saved, (10, 25, 2.0));
+    expect(saved, (2, 10, 2.0));
   });
 
-  testWidgets('the households chips reach 50', (tester) async {
-    tester.view.physicalSize = const Size(400, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  testWidgets('the households chips stop at 10; old larger sizes open as 10', (
+    tester,
+  ) async {
     (int, int, double)? saved;
-    await tester.pumpWidget(
-      ScreenUtilInit(
-        designSize: const Size(400, 1400),
-        builder: (_, _) => MaterialApp(
-          home: Scaffold(
-            body: ProfilePrayerPreferencesBottomSheet(
-              initialTarget: 5,
-              initialRadius: 25,
-              initialRangeKm: 5,
-              onSavePreferences: (target, homes, km) =>
-                  saved = (target, homes, km),
-            ),
-          ),
-        ),
-      ),
+    await pumpInline(
+      tester,
+      initialTarget: 2,
+      initialRadius: 25, // saved by an older version
+      initialRangeKm: 5,
+      onSave: (target, homes, km) => saved = (target, homes, km),
     );
-    await tester.tap(find.byKey(const ValueKey('homes-50')));
-    await tester.pump();
-    expect(find.text('Nearest 50 homes'), findsOneWidget);
+    expect(find.byKey(const ValueKey('homes-5')), findsOneWidget);
+    expect(find.byKey(const ValueKey('homes-10')), findsOneWidget);
+    for (final n in [15, 20, 25, 50]) {
+      expect(find.byKey(ValueKey('homes-$n')), findsNothing);
+    }
+    expect(find.text('Up to 10 homes within 150 m'), findsOneWidget);
     await tester.tap(find.text('Save Preferences'));
     await tester.pump();
-    expect(saved, (5, 50, 5.0));
+    expect(saved, (2, 10, 5.0));
   });
 
   testWidgets('with cell households there is no km range to pick', (
@@ -100,39 +109,27 @@ void main() {
     addTearDown(
       () => FeatureFlags.useCellHouseholds = FeatureFlags.cellHouseholdsDefault,
     );
-    tester.view.physicalSize = const Size(400, 1400);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
     (int, int, double)? saved;
-    await tester.pumpWidget(
-      ScreenUtilInit(
-        designSize: const Size(400, 1400),
-        builder: (_, _) => MaterialApp(
-          home: Scaffold(
-            body: ProfilePrayerPreferencesBottomSheet(
-              initialTarget: 5,
-              initialRadius: 50,
-              initialRangeKm: 2,
-              onSavePreferences: (target, homes, km) =>
-                  saved = (target, homes, km),
-            ),
-          ),
-        ),
-      ),
+    await pumpInline(
+      tester,
+      initialTarget: 2,
+      initialRadius: 50,
+      initialRangeKm: 2,
+      onSave: (target, homes, km) => saved = (target, homes, km),
     );
     expect(find.byKey(const ValueKey('range-km-2.0')), findsNothing);
     expect(find.text('Search range'), findsNothing);
     expect(find.textContaining('km'), findsNothing);
-    expect(find.text('Nearest 50 homes'), findsOneWidget);
+    expect(find.text('Up to 10 homes within 150 m'), findsOneWidget);
     await tester.tap(find.text('Save Preferences'));
     await tester.pump();
     // The stored range is kept as it was.
-    expect(saved, (5, 50, 2.0));
+    expect(saved, (2, 10, 2.0));
   });
 
   Future<void> openSheet(
     WidgetTester tester, {
-    int initialTarget = 5,
+    int initialTarget = 2,
     int initialRadius = 10,
     void Function(int, int, double)? onSave,
   }) async {
@@ -176,7 +173,7 @@ void main() {
   testWidgets('dragging the sheet down closes it', (tester) async {
     await openSheet(tester);
     await tester.fling(
-      find.text('How many households would you like to pray for each day?'),
+      find.textContaining('How many households would you like to pray'),
       const Offset(0, 600),
       2000,
     );
@@ -186,18 +183,18 @@ void main() {
 
   testWidgets('a picked goal survives a rebuild', (tester) async {
     await openSheet(tester);
-    await tester.tap(find.byKey(const ValueKey('goal-10')));
+    await tester.tap(find.byKey(const ValueKey('goal-1')));
     await tester.pump();
     // Rotating / resizing rebuilds the sheet.
     tester.view.physicalSize = const Size(1080, 2300);
     await tester.pumpAndSettle();
     final chip = tester.widget<OptionChips>(
       find.ancestor(
-        of: find.byKey(const ValueKey('goal-10')),
+        of: find.byKey(const ValueKey('goal-1')),
         matching: find.byType(OptionChips),
       ),
     );
-    expect(chip.selected, 10);
+    expect(chip.selected, 1);
   });
 
   testWidgets('the sheet stays below the status bar', (tester) async {
@@ -210,23 +207,29 @@ void main() {
     expect(top.dy, greaterThanOrEqualTo(300 / 2.7));
   });
 
-  testWidgets('a goal larger than the neighborhood cannot be picked', (
+  testWidgets('no goal above the daily prayer limit can be picked', (
     tester,
   ) async {
     int? saved;
     await openSheet(tester, onSave: (target, _, _) => saved = target);
-    expect(find.text('Nearest 10 homes'), findsOneWidget);
-    expect(find.byKey(const ValueKey('goal-too-big-hint')), findsOneWidget);
+    expect(find.text('Up to 10 homes within 150 m'), findsOneWidget);
+    expect(find.byKey(const ValueKey('goal-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('goal-2')), findsOneWidget);
+    for (final g in [3, 5, 10, 15]) {
+      expect(find.byKey(ValueKey('goal-$g')), findsNothing);
+    }
+    // Every offered goal fits the smallest neighborhood (5 homes).
+    expect(find.byKey(const ValueKey('goal-too-big-hint')), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('goal-15')));
+    await tester.tap(find.byKey(const ValueKey('goal-1')));
     await tester.pump();
     await tester.ensureVisible(find.text('Save Preferences'));
     await tester.tap(find.text('Save Preferences'));
     await tester.pump();
-    expect(saved, 5);
+    expect(saved, 1);
   });
 
-  testWidgets('a goal saved above the neighborhood opens lowered, with why', (
+  testWidgets('a goal saved above the limit opens lowered, with why', (
     tester,
   ) async {
     int? saved;
@@ -238,7 +241,7 @@ void main() {
     expect(find.byKey(const ValueKey('goal-above-homes')), findsOneWidget);
     expect(
       find.text(
-        'Your daily goal is now 10 a day, so it fits the 10 homes in your '
+        'Your daily goal is now 2 a day, so it fits the 10 homes in your '
         'neighborhood.',
       ),
       findsOneWidget,
@@ -246,6 +249,6 @@ void main() {
     await tester.ensureVisible(find.text('Save Preferences'));
     await tester.tap(find.text('Save Preferences'));
     await tester.pump();
-    expect(saved, 10);
+    expect(saved, 2);
   });
 }

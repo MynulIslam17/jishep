@@ -99,6 +99,15 @@ test('location authority: no saved home → refused; forged far coordinates → 
   assert.equal((await usage()).deniedSecurity, 1);
 });
 
+test('location authority: a location saved moments after the call (signup race) is used', async () => {
+  await seedScan(HOME, 60, 5000);
+  let waited = 0;
+  const sleep = async () => { waited += 1; if (waited === 1) await setHome('alice'); };
+  const r = await ask({ config: CACHE_ONLY, reverse: never(), sleep });
+  assert.equal(waited, 1);
+  assert.equal(r.records.length, 10); // the 10-home neighborhood maximum
+});
+
 test('location authority: no coordinates or the saved ones (old app) search the saved home', async () => {
   await setHome('alice');
   await seedScan(HOME, 60, 5000);
@@ -106,7 +115,7 @@ test('location authority: no coordinates or the saved ones (old app) search the 
   // An older app sends its saved home (within tolerance): same answer.
   const near = { latitude: HOME.latitude + 0.0005, longitude: HOME.longitude }; // ~55 m
   const b = await ask({ config: CACHE_ONLY, data: near, reverse: never() });
-  assert.equal(a.records.length, 50);
+  assert.equal(a.records.length, 10);
   assert.deepEqual(b.records.map((r) => r.id), a.records.map((r) => r.id));
   assert.equal(a.records[0].distanceMeters, 10); // measured from the saved home
 });
@@ -161,15 +170,16 @@ test('verified accounts only: an unverified account gets the cache, never a paid
 
 test('kill switch: every paid endpoint stops at once; stored data is still served', async () => {
   await setHome('alice');
-  // 10 named homes from a scan centred ~300 m away that reaches the home:
-  // paid discovery would be wanted (a scan here + lookups).
-  const away = { latitude: HOME.latitude - 300 / 111195, longitude: HOME.longitude };
-  await seedScan(away, 10, 5000, { coveredMeters: 400 });
+  // 6 named homes (of the 10 wanted) from a scan centred 100 m south that
+  // covers only part of the 150 m disc: paid discovery would be wanted (a
+  // scan here + lookups).
+  const away = { latitude: HOME.latitude - 100 / 111195, longitude: HOME.longitude };
+  await seedScan(away, 6, 5000, { coveredMeters: 200 });
   await db.doc('melissa_usage/state').set({ paidDisabled: true });
   const reverse = reverseWith([]);
   const r = await ask({ reverse, property: never() });
   assert.equal(r.limited, 'paid_disabled');
-  assert.equal(r.records.length, 10); // cached homes still shown
+  assert.equal(r.records.length, 6); // cached homes still shown
   assert.equal(reverse.calls.length, 0);
   const all = { ...ON, perUserDailyLookups: 100, verifyResidential: false, cacheDays: 30, perUserDaily: 10, dailyCredits: 1e6 };
   await assert.rejects(enrichHousehold({ appVerified: true, db, uid: 'alice', key: 'k', now: NOW, config: all, check: never(),
@@ -180,7 +190,7 @@ test('kill switch: every paid endpoint stops at once; stored data is still serve
   (e) => e instanceof DiscoverError && e.reason === 'paid_disabled');
   // Switched back on: the same request may pay again.
   await db.doc('melissa_usage/state').set({ paidDisabled: false }, { merge: true });
-  const after = await ask({ reverse: reverseWith(Array.from({ length: 60 }, (_, i) => address(i + 20))), property: propertyFrom() });
+  const after = await ask({ reverse: reverseWith(Array.from({ length: 30 }, (_, i) => address(i + 7))), property: propertyFrom() });
   assert.equal(after.limited, undefined);
 });
 
@@ -197,7 +207,9 @@ test('budget exhausted, uncached area: empty "limited" answer, no retry storm, 0
 });
 
 test('repeated accounts cannot multiply spending: app-wide daily cap holds across new uids', async () => {
-  const cfg = { ...ON, dailyCredits: 1000 }; // room for one discovery's reservation (920)
+  // Room for one discovery's reservation (30 x 2 + 20 x 9 = 240), which then
+  // spends ~168; a second reservation would pass 300.
+  const cfg = { ...ON, dailyCredits: 300 };
   const results = [];
   for (let i = 0; i < 5; i++) {
     const at = { latitude: HOME.latitude + i * 0.05, longitude: HOME.longitude };
@@ -207,7 +219,7 @@ test('repeated accounts cannot multiply spending: app-wide daily cap holds acros
       property: propertyFrom() }));
   }
   const u = await usage();
-  assert.ok(u.ownerCredits > 0 && u.ownerCredits <= 1000, `spent ${u.ownerCredits}`);
+  assert.ok(u.ownerCredits > 0 && u.ownerCredits <= 300, `spent ${u.ownerCredits}`);
   assert.equal(results[0].limited, undefined);
   assert.ok(results.slice(1).some((r) => r.limited === 'app_daily_limit'));
 });
@@ -237,14 +249,15 @@ test('A/B 1 m apart: B is served entirely from A’s purchase, 0 credits', async
   const b = { latitude: HOME.latitude + 1 / 111195, longitude: HOME.longitude };
   await setHome('b', b);
   const r = await ask({ uid: 'b', reverse: never(), property: never() });
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal(r.credits, 0);
   assert.equal(r.cached, true);
 });
 
 test('B overlaps two cached scans (A and C): merged, deduplicated by MAK, nearest first, 0 calls', async () => {
-  const A = { latitude: 32.6400, longitude: -117.0850 };
-  const C = { latitude: 32.6400, longitude: -117.0830 }; // ~190 m east
+  // Both scans reach into B's 150 m disc (B is ~28 m from each).
+  const A = { latitude: 32.6400, longitude: -117.0843 };
+  const C = { latitude: 32.6400, longitude: -117.0837 }; // ~56 m east
   await seedScan(A, 40, 5000);
   // C repeats A's first 20 MAKs (same properties seen by both scans).
   const cRecords = [...Array.from({ length: 20 }, (_, i) => address(i + 1, A, 5000)),
@@ -265,7 +278,7 @@ test('B overlaps two cached scans (A and C): merged, deduplicated by MAK, neares
   assert.equal(r.stats.duplicateAddresses, 20);
   assert.equal(r.stats.scans, 2);
   for (let i = 1; i < r.records.length; i++) assert.ok(r.records[i].distanceMeters >= r.records[i - 1].distanceMeters);
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal((await usage()).propertiesReused > 0, true);
 });
 
@@ -276,20 +289,21 @@ test('B overlaps five cached scans: one answer, every property once', async () =
   const r = await ask({ uid: 'bob', config: CACHE_ONLY, reverse: never() });
   assert.equal(r.stats.scans, 5);
   assert.equal(new Set(r.records.map((x) => x.id)).size, r.records.length);
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
 });
 
 test('geohash boundary: a scan just across a geohash-5 edge is still found', async () => {
   // 32.651367 is a geohash-5 latitude edge near Chula Vista.
   const edge = 32.6513671875;
-  const A = { latitude: edge + 0.0004, longitude: -117.08 };
-  const B = { latitude: edge - 0.0004, longitude: -117.08 };
+  // ~6 m either side of the edge: A's addresses lie inside B's 150 m disc.
+  const A = { latitude: edge + 0.00005, longitude: -117.08 };
+  const B = { latitude: edge - 0.00005, longitude: -117.08 };
   assert.notEqual(cache.geohash(A.latitude, A.longitude, 5), cache.geohash(B.latitude, B.longitude, 5));
   await seedScan(A, 60, 5000);
   await setHome('bob', B);
   const r = await ask({ uid: 'bob', config: CACHE_ONLY, reverse: never() });
   assert.equal(r.stats.scans, 1);
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
 });
 
 test('negative answers last as long as the scan: no re-purchase on day 200', async () => {
@@ -319,10 +333,10 @@ test('multi-unit buildings and suites are skipped; a second owner is kept; no ow
   assert.equal(r.stats.noOwner, 1);
 });
 
-test('a scan with only 15 valid homes is returned as 15 (never padded)', async () => {
+test('a scan with only 6 valid homes is returned as 6 (never padded)', async () => {
   await setHome('alice');
-  const r = await ask({ reverse: reverseWith(Array.from({ length: 15 }, (_, i) => address(i + 1))), property: propertyFrom() });
-  assert.equal(r.records.length, 15);
+  const r = await ask({ reverse: reverseWith(Array.from({ length: 6 }, (_, i) => address(i + 1))), property: propertyFrom() });
+  assert.equal(r.records.length, 6);
   assert.equal(r.coverage, 'partial');
 });
 

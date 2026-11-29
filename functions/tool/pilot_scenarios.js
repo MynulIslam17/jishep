@@ -37,20 +37,65 @@ function replayOnly(dir = RECORDINGS) {
   return { fetchImpl, events };
 }
 
-/** Rebuilds the pilot from recordings (Reverse + Property replays). */
-async function rebuildPilot(db, { uid = 'pilot-rebuild', shared = true, now = new Date(), dir } = {}) {
+/**
+ * Rebuilds the pilot from recordings (Reverse + Property replays) exactly as
+ * it was bought on 2026-11-22: ONE 1-mile, 100-address Reverse GeoCoder scan
+ * and the 52 nearest Property lookups (50 named + 2 not found), stored in the
+ * cache-first index. The live code no longer makes 1-mile scans (150 m / 10
+ * homes ceiling, src/owners.js), so the stored answers are written here from
+ * the replays with the same helpers discoverOwners uses; then discoverOwners
+ * serves the pilot point from that cache (0 calls, 0 credits).
+ *
+ * Returns {result, events, seeded} where `seeded` counts the replayed
+ * purchase (credits, lookups, stats) and `result` is the served neighborhood.
+ */
+async function rebuildPilot(db, { uid = 'pilot-rebuild', shared = true, now = new Date(), dir, days = 365 } = {}) {
   const { fetchImpl, events } = replayOnly(dir);
+  const cfg = { ...owners.OWNER_DEFAULTS, includeMultiFamily: false };
+  const scope = geo.scopeOf(db, { shared, uid });
+  const found = await reverseLookup({ ...PILOT, recs: 100, miles: 1, apartments: false }, 'replay-only', { fetchImpl });
+  if (found.status === 'error') throw Object.assign(new Error(found.error), { code: 'unavailable', reason: found.error });
+  await scope.scans.doc(geo.scanIdFor(PILOT.latitude, PILOT.longitude, geo.SCAN_OPTIONS)).set(geo.scanDoc({
+    ...PILOT, records: found.records, recs: 100, miles: 1, now, days,
+  }));
+  const queue = found.records
+    .filter((c) => !c.suite && !(c.units > 0))
+    .map((c) => ({ ...c, d: geo.haversineMeters(PILOT.latitude, PILOT.longitude, c.latitude, c.longitude) }))
+    .sort((a, b) => a.d - b.d);
+  const stats = { addressesFound: found.records.length, lookups: 0, notFound: 0, mismatch: 0, excluded: 0, named: 0 };
+  const store = (c, status, p, cls) => scope.properties.doc(c.id).set(geo.propertyDoc({
+    candidate: c, status, property: p, classification: cls, now, days,
+  }));
+  // Nearest first, 4 at a time, until 50 named: the original run's order.
+  for (let next = 0; next < queue.length && stats.named < 50; next += 4) {
+    const batch = queue.slice(next, next + 4);
+    stats.lookups += batch.length;
+    await Promise.all(batch.map(async (c) => {
+      const p = await lookupProperty({ mak: c.mak, line: c.line, city: c.city, state: c.state, zip: c.zip, requestId: c.id },
+        'replay-only', { includeOwner: true, fetchImpl, retries: 0 });
+      if (p.status === 'error') throw Object.assign(new Error(p.error), { code: 'unavailable', reason: p.error });
+      if (p.status !== 'found') { stats.notFound++; return store(c, 'not_found', null, null); }
+      if (!owners.sameAddress(c, p)) { stats.mismatch++; return store(c, 'mismatch', null, null); }
+      const cls = owners.classify(p);
+      if (!owners.accepts(cls.kind, cfg)) {
+        stats.excluded++;
+        const status = ['multi_family', 'unclassified'].includes(cls.kind) ? cls.kind : 'non_residential';
+        return store(c, status, p, cls);
+      }
+      if (!p.owner || !p.owner.name) { stats.excluded++; return store(c, 'no_owner', p, cls); }
+      stats.named++;
+      return store(c, geo.NAMED, p, cls);
+    }));
+  }
+  const seeded = { stats, credits: found.records.length * 2 + stats.lookups * 9 };
+  // Served like any user's request: cache only, nothing can be called.
   const result = await discoverOwners({
-    db, uid, data: { ...PILOT, target: 50 }, key: 'replay-only', now,
-    config: {
-      enabled: true, allowOwnerNames: true, sharedCache: shared, perUserDaily: 1000,
-      dailyCredits: 1e9, monthlyCredits: 1e9, perRequestMaxCredits: 920, legacyCache: false,
-      globalDailyCredits: 1e9, // replay-only rebuild: no network, no credits
-    },
-    reverse: (p, k) => reverseLookup(p, k, { fetchImpl }),
-    property: (a, k, o) => lookupProperty(a, k, { ...o, fetchImpl, retries: 0 }),
+    db, uid, data: { ...PILOT }, key: 'replay-only', now,
+    config: { enabled: false, allowOwnerNames: true, sharedCache: shared, legacyCache: false },
+    reverse: async () => { events.network++; throw new Error('network forbidden'); },
+    property: async () => { events.network++; throw new Error('network forbidden'); },
   });
-  return { result, events };
+  return { result, events, seeded };
 }
 
 const SCENARIOS = [
@@ -69,7 +114,7 @@ async function runScenarios(db, { uid = 'user-b', shared = true, now = new Date(
     const [latitude, longitude] = meters ? geo.offset(PILOT.latitude, PILOT.longitude, meters, bearing) : [PILOT.latitude, PILOT.longitude];
     const calls = { reverse: 0, property: 0 };
     const r = await discoverOwners({
-      db, uid, data: { latitude, longitude, target: 50 }, key: 'none', now,
+      db, uid, data: { latitude, longitude }, key: 'none', now,
       config: { enabled: false, allowOwnerNames: true, sharedCache: shared },
       reverse: async () => { calls.reverse++; throw new Error('forbidden'); },
       property: async () => { calls.property++; throw new Error('forbidden'); },
@@ -81,7 +126,7 @@ async function runScenarios(db, { uid = 'user-b', shared = true, now = new Date(
       duplicatesEliminated: (r.stats.duplicateAddresses || 0) + (r.stats.duplicateParcel || 0),
       coveredMeters: r.coveredMeters,
       completeness: r.completeness,
-      provablyNearest50: r.completeness === 'complete' && r.records.length === 50,
+      provablyNearest10: r.completeness === 'complete' && r.records.length === owners.MAX_TARGET,
       fillReverseGeoCoder: r.missing.scanNeeded ? 1 : 0,
       fillPropertyLookups: r.missing.lookupsNeeded,
       fillEstimatedCredits: r.missing.estimatedCredits,
@@ -124,23 +169,16 @@ if (require.main === module) {
     initializeApp({ projectId });
     const db = getFirestore();
     const uid = uidArg ? uidArg.slice(6) : 'pilot-rebuild';
-    const { result, events } = await rebuildPilot(db, { uid, shared });
-    // The rebuild replayed saved answers: undo its ESTIMATED credits in the
-    // local counters (nothing was billed) and label the job.
+    const { result, events, seeded } = await rebuildPilot(db, { uid, shared });
+    // The rebuild replayed saved answers and wrote them directly: no
+    // credits were reserved or counted (nothing was billed); note the replay.
     const { FieldValue } = require('firebase-admin/firestore');
     const now = new Date();
-    const usage = db.collection('melissa_usage');
-    await usage.doc(now.toISOString().slice(0, 10)).set({
-      ownerCredits: FieldValue.increment(-result.credits), estimatedCredits: FieldValue.increment(-result.credits),
-      ownerDiscoveries: FieldValue.increment(-1), replayedCredits: FieldValue.increment(result.credits),
-      melissaRequests: FieldValue.increment(-(events.replay)), replayedRequests: FieldValue.increment(events.replay),
-      ownerCacheMisses: FieldValue.increment(-1),
+    await db.collection('melissa_usage').doc(now.toISOString().slice(0, 10)).set({
+      replayedCredits: FieldValue.increment(seeded.credits), replayedRequests: FieldValue.increment(events.replay),
     }, { merge: true });
-    await usage.doc(`month-${now.toISOString().slice(0, 7)}`).set({ ownerCredits: FieldValue.increment(-result.credits) }, { merge: true });
-    const jobs = await db.collection('discovery_jobs').get();
-    for (const j of jobs.docs) if (j.get('creditsUsed') === result.credits) await j.ref.set({ replayedFromRecordings: true }, { merge: true });
-    console.log(JSON.stringify({ projectId, shared, uid: shared ? null : '(given)', events,
-      completeness: result.completeness, credits: result.credits, stats: result.stats, pilot: describe(result.records) }, null, 1));
+    console.log(JSON.stringify({ projectId, shared, uid: shared ? null : '(given)', events, replayed: seeded,
+      completeness: result.completeness, credits: result.credits, pilot: describe(result.records) }, null, 1));
     if (shared) console.table(await runScenarios(db));
   })().catch((e) => { console.error(e.message); process.exit(1); });
 }

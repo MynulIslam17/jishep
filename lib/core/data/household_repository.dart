@@ -10,6 +10,8 @@ import 'package:gps_cielo/core/data/owner_discovery.dart';
 import 'package:gps_cielo/core/constants/firestore_paths.dart';
 import 'package:gps_cielo/core/models/household_model.dart';
 import 'package:gps_cielo/core/models/prayer_round.dart';
+import 'package:gps_cielo/core/utils/prayer_day.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 
 typedef HouseholdSnapshot = DocumentSnapshot<Map<String, dynamic>>;
 
@@ -49,10 +51,12 @@ class HouseholdRepository {
   CellArea cellArea({required double latitude, required double longitude}) =>
       cellSource.area(latitude: latitude, longitude: longitude);
 
-  /// The nearest 50 homes around a point.
+  /// The neighborhood around a point: at most [SearchRange.maxNeighbors]
+  /// homes, all within [SearchRange.maxNeighborMeters] (client requirement;
+  /// fewer are shown as they are, never padded).
   ///
   /// - Overture cells, topped up with Melissa addresses when
-  ///   `FeatureFlags.melissaGapFill` is on and Overture has fewer than 50;
+  ///   `FeatureFlags.melissaGapFill` is on;
   /// - with `FeatureFlags.melissaOwners` (default on), each home that has a
   ///   stored owner record at the same address shows its recorded owner
   ///   ([OwnerOverlayArea]); other homes keep their address.
@@ -64,6 +68,16 @@ class HouseholdRepository {
     required double longitude,
     bool preview = false,
   }) {
+    return NeighborhoodLimitArea(
+      inner: _sourceArea(latitude, longitude, preview),
+      latitude: latitude,
+      longitude: longitude,
+      maxHomes: SearchRange.maxNeighbors,
+      maxMeters: SearchRange.maxNeighborMeters,
+    );
+  }
+
+  AreaSearch _sourceArea(double latitude, double longitude, bool preview) {
     final cells = cellArea(latitude: latitude, longitude: longitude);
     final AreaSearch overture = FeatureFlags.melissaGapFill && !preview
         ? GapFilledArea(
@@ -80,6 +94,7 @@ class HouseholdRepository {
         service: ownerService,
         latitude: latitude,
         longitude: longitude,
+        target: SearchRange.maxNeighbors,
       ),
     );
   }
@@ -292,12 +307,20 @@ class HouseholdRepository {
   /// Writes the user's status for [household] (merge: fields not written
   /// are kept). The resident name is written only when [nameChanged]: the
   /// new name, or deleted when removed.
+  ///
+  /// A NEW prayer is limited to [PrayerDay.dailyLimit] per prayer day, and
+  /// the server enforces it (firestore.rules): the status, the prayer event
+  /// (`prayer_log`) and today's counter (`prayer_days/{day}`) are written
+  /// in ONE transaction. Over the limit, nothing is written and
+  /// [DailyPrayerLimitException] is thrown. Undoing a prayer made today
+  /// gives its place back (same transaction).
   Future<void> saveStatus({
     required String uid,
     required HouseholdModel household,
     required bool wasPrayed,
     bool nameChanged = false,
     String? roundId,
+    DateTime? now,
   }) async {
     final data = <String, dynamic>{
       ...household.toStatusFirestore(),
@@ -306,42 +329,81 @@ class HouseholdRepository {
     if (nameChanged) {
       data['residentName'] = household.residentName ?? FieldValue.delete();
     }
-    final event = roundId == null
-        ? null
-        : _db
-              .collection(FirestorePaths.userPrayerLog(uid))
-              .doc(FirestorePaths.prayerEventId(roundId, household.id));
-    Future<void> Function()? history;
-    if (household.isPrayed && !wasPrayed) {
-      // Client time so "prayed today" is correct before the write syncs.
-      final now = Timestamp.now();
-      data['prayedAt'] = now;
-      // History: one event per home per round, never overwritten by a
-      // later round (the status keeps only the latest prayedAt).
-      if (event != null) {
-        history = () => event.set({
-          'householdId': household.id,
-          'roundId': roundId,
-          'prayedAt': now,
-          'createdAt': FieldValue.serverTimestamp(),
-        });
-      }
-    } else if (!household.isPrayed) {
-      data['prayedAt'] = FieldValue.delete();
-      // Un-praying corrects this round's event; earlier rounds are kept.
-      if (wasPrayed && event != null) history = event.delete;
+    final statusRef = _db
+        .collection(FirestorePaths.userHouseholdStatus(uid))
+        .doc(household.id);
+    final round = roundId ?? FirestorePaths.roundId(null);
+    final eventId = FirestorePaths.prayerEventId(round, household.id);
+    final eventRef = _db
+        .collection(FirestorePaths.userPrayerLog(uid))
+        .doc(eventId);
+    final day = PrayerDay.key(now);
+    final dayRef = _db.doc(FirestorePaths.userPrayerDay(uid, day));
+
+    final praying = household.isPrayed && !wasPrayed;
+    final unpraying = !household.isPrayed && wasPrayed;
+    if (!praying && !unpraying) {
+      if (!household.isPrayed) data['prayedAt'] = FieldValue.delete();
+      await statusRef.set(data, SetOptions(merge: true));
+      return;
     }
 
-    final status = _db
-        .collection(FirestorePaths.userHouseholdStatus(uid))
-        .doc(household.id)
-        .set(data, SetOptions(merge: true));
-    // The history is written separately and its failure never fails the
-    // prayer: rules deployed before `prayer_log` existed deny it, and the
-    // status (what every screen reads) must still be saved.
-    final logged = history?.call().catchError((Object _) {});
-    await status;
-    await logged;
+    await _db.runTransaction((tx) async {
+      final daySnap = await tx.get(dayRef);
+      final ids = [
+        for (final id in (daySnap.data()?['ids'] as List?) ?? const [])
+          id.toString(),
+      ];
+      if (praying) {
+        if (ids.contains(eventId)) {
+          // Already counted (a retried write): just make sure it is saved.
+        } else if (ids.length >= PrayerDay.dailyLimit) {
+          throw const DailyPrayerLimitException();
+        }
+        // Client time so "prayed today" is correct at once.
+        final at = Timestamp.fromDate(now ?? DateTime.now());
+        data['prayedAt'] = at;
+        data['prayerRoundId'] = round;
+        data['prayerDay'] = day;
+        tx.set(statusRef, data, SetOptions(merge: true));
+        if (!ids.contains(eventId)) {
+          // History: one event per home per round, never overwritten by a
+          // later round (the status keeps only the latest prayedAt).
+          tx.set(eventRef, {
+            'householdId': household.id,
+            'roundId': round,
+            'prayedAt': at,
+            'createdAt': FieldValue.serverTimestamp(),
+            'prayerDay': day,
+          });
+          tx.set(dayRef, {
+            'ids': [...ids, eventId],
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      } else {
+        data['prayedAt'] = FieldValue.delete();
+        tx.set(statusRef, data, SetOptions(merge: true));
+        // Un-praying corrects this round's event; earlier rounds are kept.
+        tx.delete(eventRef);
+        if (ids.contains(eventId)) {
+          // Prayed today: the place is given back.
+          tx.set(dayRef, {
+            'ids': [for (final id in ids) if (id != eventId) id],
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+        }
+      }
+    });
+  }
+
+  /// New prayers already counted today (0..[PrayerDay.dailyLimit]).
+  Future<int> countPrayersToday(String uid, {DateTime? now}) async {
+    final snap = await _db
+        .doc(FirestorePaths.userPrayerDay(uid, PrayerDay.key(now)))
+        .get();
+    final ids = snap.data()?['ids'];
+    return ids is List ? ids.length : 0;
   }
 
   /// The membership of a prayer round, or null when none is recorded.

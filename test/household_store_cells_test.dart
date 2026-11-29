@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:gps_cielo/core/config/feature_flags.dart';
 import 'package:gps_cielo/core/data/cell_source.dart';
+import 'package:gps_cielo/core/data/geo_record.dart';
+import 'package:gps_cielo/core/models/prayer_round.dart';
 import 'package:gps_cielo/core/models/user_model.dart';
 import 'package:gps_cielo/core/services/household_store.dart';
 import 'package:gps_cielo/core/utils/geohash.dart';
@@ -25,11 +27,11 @@ UserModel _user({int radiusHomes = 10, double rangeKm = 1}) => UserModel(
   searchRadiusKm: rangeKm,
 );
 
-/// [count] homes going north, 0.0002° (~22 m) apart: the 50th is ~1.1 km
-/// away, beyond a 1 km Settings range.
+/// [count] homes going north, 0.0001° (~11 m) apart: the 13 nearest are
+/// within the 150 m neighborhood limit.
 List<CellHome> _homes(int count) => [
   for (var i = 0; i < count; i++)
-    (id: 'h$i', lat: _lat + 0.0002 * (i + 1), lng: _lng),
+    (id: 'h$i', lat: _lat + 0.0001 * (i + 1), lng: _lng),
 ];
 
 void main() {
@@ -53,7 +55,7 @@ void main() {
     () => FeatureFlags.useCellHouseholds = FeatureFlags.cellHouseholdsDefault,
   );
 
-  test('households come from the cells, nearest first, up to 50', () async {
+  test('households come from the cells, nearest first, up to 10', () async {
     reader.seed(_homes(120));
     await store.bindUser(_user());
 
@@ -62,28 +64,29 @@ void main() {
     expect(store.households.map((h) => h.id), [
       for (var i = 0; i < 10; i++) 'h$i',
     ]);
-    // The Settings range (1 km) is not used: all 50 nearest, ~1.1 km out.
-    expect(store.areaHouseholds, hasLength(50));
+    // The Settings range (1 km) is not used: the neighborhood limits are
+    // (the nearest 10 homes, all within 150 m).
+    expect(store.areaHouseholds, hasLength(10));
     expect(store.areaComplete.value, isTrue);
     expect(store.areaUnavailable.value, isFalse);
     expect(store.homeHouseholds, hasLength(10));
-    expect(store.rangeMeters.value, greaterThan(1000));
+    expect(store.rangeMeters.value, lessThanOrEqualTo(150));
 
     final h = store.households.first;
     expect(h.address, 'H0 HELIX ST');
     expect(h.cityStateZip, 'SPRING VALLEY, CA 91977');
-    expect(h.latitude, closeTo(_lat + 0.0002, 1e-9));
+    expect(h.latitude, closeTo(_lat + 0.0001, 1e-9));
   });
 
-  test('changing the Home count 5 → 25 reads nothing', () async {
+  test('changing the Home count 10 → 5 → 10 reads nothing', () async {
     reader.seed(_homes(120));
     await store.bindUser(_user());
     final reads = reader.serverReads.length;
 
     await store.filterRadius(5);
     expect(store.households, hasLength(5));
-    await store.filterRadius(25);
-    expect(store.households, hasLength(25));
+    await store.filterRadius(10);
+    expect(store.households, hasLength(10));
     expect(reader.serverReads, hasLength(reads));
   });
 
@@ -113,20 +116,54 @@ void main() {
     expect(store.homeHouseholds, isEmpty);
   });
 
-  test('a cell elsewhere is not "unavailable", just few homes', () async {
-    // One home two cells north (in the 5x5 ring only).
-    final cell = Geohash.bounds(Geohash.encode(_lat, _lng, 5));
-    final h = cell.maxLat - cell.minLat;
-    reader.seed([
-      (
-        id: 'far',
-        lat: (cell.minLat + cell.maxLat) / 2 + 2 * h,
-        lng: (cell.minLng + cell.maxLng) / 2,
-      ),
-    ]);
-    await store.bindUser(_user());
+  test(
+    'a cell elsewhere is not "unavailable", just no homes within 150 m',
+    () async {
+      // One home two cells north (in the 5x5 ring only).
+      final cell = Geohash.bounds(Geohash.encode(_lat, _lng, 5));
+      final h = cell.maxLat - cell.minLat;
+      reader.seed([
+        (
+          id: 'far',
+          lat: (cell.minLat + cell.maxLat) / 2 + 2 * h,
+          lng: (cell.minLng + cell.maxLng) / 2,
+        ),
+      ]);
+      await store.bindUser(_user());
 
-    expect(store.areaUnavailable.value, isFalse);
-    expect(store.households.map((h) => h.id), ['far']);
+      expect(store.areaUnavailable.value, isFalse);
+      // Beyond the 150 m neighborhood limit: not shown (never padded).
+      expect(store.households, isEmpty);
+    },
+  );
+
+  test('a round fixed before the limits (50 homes, far) is re-fixed', () async {
+    reader.seed(_homes(120));
+    // An older round: 50 homes ~55 m apart, most beyond 150 m.
+    repository.rounds['alice'] = {
+      'r0': PrayerRound(
+        members: [
+          for (var i = 1; i <= 50; i++)
+            GeoRecord(
+              id: 'old$i',
+              latitude: _lat + 0.0005 * i,
+              longitude: _lng,
+              geohash: '',
+              address: '$i OLD ST',
+            ),
+        ],
+        centerLatitude: _lat,
+        centerLongitude: _lng,
+        target: 50,
+      ),
+    };
+    await store.bindUser(_user());
+    await Future<void>.delayed(Duration.zero);
+
+    // Its homes within 150 m are kept, then the nearest others, up to 10.
+    final ids = [for (final h in store.homeHouseholds) h.id];
+    expect(ids, ['old1', 'old2', for (var i = 0; i < 8; i++) 'h$i']);
+    expect(repository.roundWrites.last.ids, ids);
+    expect(repository.rounds['alice']!['r0']!.target, 10);
   });
 }

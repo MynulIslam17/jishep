@@ -108,7 +108,7 @@ test('exhausted budget: users with a cached neighborhood are served and nothing 
   const scan = reverse();
   await ask('alice', { config: OPEN, reverse: scan, property: property() }); // fills the cache
   const r = await ask('alice', { reverse: never(), property: never() }); // budget now 0
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal(r.queued, undefined);
   assert.equal((await jobs()).length, 0);
 });
@@ -227,7 +227,7 @@ test('processor: when the budget allows, the job runs once, is stored for 365 da
   assert.equal((await db.doc('users/alice/prayer_log/e1').get()).exists, true);
   // The user's next request: served from cache, no new credits.
   const r = await ask('alice', { config: EXHAUSTED });
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal(r.credits, 0);
   // A second run finds nothing to do.
   const again = await runQueue({ reverse: never(), property: never() });
@@ -294,11 +294,13 @@ test('processor: the next requester is used when the first is no longer authoriz
 test('processor never spends past the daily budget, however many jobs wait', async () => {
   for (let i = 0; i < 4; i++) { await setHome(`q${i}`, i); await ask(`q${i}`); }
   const scan = reverse();
-  const out = await runQueue({ config: { ...OPEN, dailyCredits: 1000 }, reverse: scan, property: property() });
+  // Room for one job's reservation (30 x 2 + 20 x 9 = 240; it spends ~168),
+  // not for a second one.
+  const out = await runQueue({ config: { ...OPEN, dailyCredits: 300 }, reverse: scan, property: property() });
   assert.equal(out.done, 1);
   assert.equal(out.stoppedBy, 'app_daily_limit');
   assert.equal(scan.calls.length, 1);
-  assert.ok((await usage()).ownerCredits <= 1000);
+  assert.ok((await usage()).ownerCredits <= 300);
   const waiting = (await jobs()).filter((j) => j.get('status') === 'queued');
   assert.equal(waiting.length, 3);
 });

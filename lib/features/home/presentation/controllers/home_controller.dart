@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:get/get.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/core/utils/day_change.dart';
 import 'package:gps_cielo/core/models/household_model.dart';
 import 'package:gps_cielo/core/models/user_model.dart';
@@ -85,7 +86,7 @@ class HomeController extends GetxController {
     neighborhood.assignAll(_homeService.neighborhood);
     plan.value = PrayerListService.buildPlan(
       _homeService.neighborhood,
-      user?.dailyPrayerTarget ?? 5,
+      user?.dailyPrayerTarget ?? SearchRange.defaultGoal,
     );
   }
 

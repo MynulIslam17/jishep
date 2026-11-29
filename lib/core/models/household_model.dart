@@ -1,3 +1,4 @@
+import 'package:gps_cielo/core/utils/prayer_day.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:gps_cielo/core/data/geo_record.dart';
 
@@ -140,14 +141,11 @@ class HouseholdModel {
     return prayedAt != null && !prayedAt.isBefore(cycleStart);
   }
 
-  /// True when prayed for on the same calendar day as [now].
+  /// True when prayed for in the same prayer day as [now] (the day the
+  /// server counts the daily limit in: see [PrayerDay]).
   bool prayedOn(DateTime now) {
     final at = prayedAt;
-    return isPrayed &&
-        at != null &&
-        at.year == now.year &&
-        at.month == now.month &&
-        at.day == now.day;
+    return isPrayed && at != null && PrayerDay.same(at, now);
   }
 
   /// True when any status is set (shown on the Follow-up screen).

@@ -18,12 +18,14 @@ void main() {
   HouseholdModel home(String id, {bool prayed = false}) =>
       HouseholdModel(id: id, number: 1, address: '1 TEST ST', isPrayed: prayed);
 
-  Future<void> pray(String id, String round) => households.saveStatus(
-    uid: uid,
-    household: home(id, prayed: true),
-    wasPrayed: false,
-    roundId: round,
-  );
+  Future<void> pray(String id, String round, {DateTime? now}) =>
+      households.saveStatus(
+        uid: uid,
+        household: home(id, prayed: true),
+        wasPrayed: false,
+        roundId: round,
+        now: now,
+      );
 
   PrayerRound roundOf(List<String> ids) => PrayerRound(
     members: [
@@ -63,7 +65,9 @@ void main() {
       await pray('mel:1', 'r0');
       await pray('mel:2', 'r0');
       final round2 = FirestorePaths.roundId(DateTime(2026, 12, 1));
-      await pray('mel:1', round2); // the same home, prayed again next round
+      // The same home, prayed again next round (another prayer day: at
+      // most PrayerDay.dailyLimit new prayers count per day).
+      await pray('mel:1', round2, now: DateTime.utc(2026, 12, 1, 18));
       expect(await households.countPrayerEvents(uid), 3);
       expect(
         (await households.fetchPrayerEvents(uid, roundId: 'r0')).length,

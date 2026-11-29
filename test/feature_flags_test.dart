@@ -8,7 +8,7 @@ void main() {
     expect(FeatureFlags.cellHouseholdsDefault, isTrue);
     expect(FeatureFlags.useCellHouseholds, isTrue);
     expect(SearchRange.userChoosesRange, isFalse);
-    expect(SearchRange.defaultHomes, 50);
+    expect(SearchRange.defaultHomes, 10);
   });
 
   test('home distances read naturally', () {

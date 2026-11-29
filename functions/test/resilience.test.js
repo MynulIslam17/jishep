@@ -112,7 +112,7 @@ test('App Check: an old app (no token) still gets a complete stored neighborhood
   await setHome();
   await seed();
   const r = await ask({ appVerified: false, reverse: never(), property: never() });
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal(r.limited, undefined);
 });
 
@@ -140,7 +140,7 @@ test('expiry: a record expiring 1 s after the request started is served for that
   // Owner records stored 365 days minus 1 s ago → they expire at NOW + 1 s.
   await seed({ propsAt: new Date(NOW.getTime() - 365 * DAY_MS + 1000) });
   const r = await ask({ now: NOW, reverse: never(), property: never() });
-  assert.equal(r.records.length, 50);
+  assert.equal(r.records.length, 10);
   assert.equal(r.completeness, 'complete');
 });
 
@@ -151,8 +151,10 @@ test('expiry: after expiry only the stale owner records are re-bought, once each
   const r = await ask({ now: at(2000), reverse: never(), property: prop });
   const maks = prop.calls.map((c) => c[0].mak);
   assert.equal(new Set(maks).size, maks.length); // each address at most once
-  assert.ok(maks.length >= 50 && maks.length <= 60);
-  assert.equal(r.records.length, 50);
+  // 10 named wanted, batches of 4: 12 re-lookups, never one beyond 150 m.
+  assert.ok(maks.length >= 10 && maks.length <= 12, String(maks.length));
+  assert.ok(maks.every((m) => Number(m) - 7000 <= 14));
+  assert.equal(r.records.length, 10);
   assert.equal((await db.collection('owner_properties').get()).size, 60);
   const one = (await db.doc(`owner_properties/${ADDRESSES[0].id}`).get()).data();
   assert.equal(one.expiresAt.toMillis(), at(2000).getTime() + 365 * DAY_MS); // renewed, same doc id
@@ -174,7 +176,7 @@ test('expiry: two users asking while the re-lookup runs → Melissa asked once p
   const [ra, rb] = await Promise.all([a, b]);
   assert.equal(propB.calls.length, 0); // B waited for A and read its answer
   assert.equal(new Set(propA.calls.map((c) => c[0].mak)).size, propA.calls.length);
-  assert.equal(rb.records.length, 50);
+  assert.equal(rb.records.length, 10);
   assert.deepEqual(rb.records.map((x) => x.id), ra.records.map((x) => x.id));
 });
 
@@ -235,7 +237,7 @@ test('outage: Firestore fails after Melissa answered → error, credits stay cou
   state.down = false;
 
   // Over-counted, never under-counted: the reservation could not be settled.
-  assert.ok((await usage()).ownerCredits >= 200);
+  assert.ok((await usage()).ownerCredits >= 30 * 2); // at least the scan Melissa answered
   const jobs = await db.collection('discovery_jobs').get();
   assert.equal(jobs.size, 1);
   assert.equal(jobs.docs[0].get('status'), 'running'); // could not be released
@@ -250,7 +252,7 @@ test('outage: Firestore fails after Melissa answered → error, credits stay cou
   const later = () => Date.now() + 200000;
   const r2 = await ask({ reverse: again, property: property(), clock: later });
   assert.equal(again.calls.length, 1);
-  assert.equal(r2.records.length, 50);
+  assert.equal(r2.records.length, 10);
 });
 
 test('outage: Firestore fails mid-lookups → stored answers kept, nothing deleted, error returned', async () => {
@@ -259,7 +261,7 @@ test('outage: Firestore fails mid-lookups → stored answers kept, nothing delet
   const down = flaky(db, state);
   let n = 0;
   const prop = counted(async (a, _k, opts) => {
-    if (++n === 20) state.down = true; // outage after 20 answers
+    if (++n === 6) state.down = true; // outage at the 6th answer
     return parsePropertyResponse(body(a.mak), opts);
   });
   await assert.rejects(discoverOwners({ db: down, uid: 'alice', key: 'k', now: NOW, config: ON, verified: true,
@@ -267,7 +269,7 @@ test('outage: Firestore fails mid-lookups → stored answers kept, nothing delet
   state.down = false;
   const before = (await db.collection('owner_properties').get()).docs.map((d) => d.id);
   const stored = before.length;
-  assert.ok(stored > 0 && stored < 20, `stored ${stored}`); // answers written before the outage survive
+  assert.ok(stored > 0 && stored < 6, `stored ${stored}`); // answers written before the outage survive
   // Next discovery (after the lease) asks Melissa only for what is missing.
   const prop2 = property();
   await ask({ reverse: never(), property: prop2, clock: () => Date.now() + 200000 });

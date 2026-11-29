@@ -3,6 +3,7 @@ import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:gps_cielo/core/constants/app_colors.dart';
 import 'package:gps_cielo/core/constants/app_typography.dart';
+import 'package:gps_cielo/core/utils/prayer_day.dart';
 import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/shared/widgets/buttons/app_primary_button.dart';
 import 'package:gps_cielo/shared/widgets/inputs/option_chips.dart';
@@ -147,7 +148,8 @@ class _ProfilePrayerPreferencesBottomSheetState
                     _sectionTitle('Daily goal'),
                     SizedBox(height: 4.h),
                     _sectionText(
-                      'How many households would you like to pray for each day?',
+                      'How many households would you like to pray for each '
+                      'day? Up to ${PrayerDay.dailyLimit} prayers a day.',
                     ),
                     SizedBox(height: 12.h),
                     OptionChips(
@@ -222,11 +224,17 @@ class _ProfilePrayerPreferencesBottomSheetState
                                 'home, within the search range. Home, '
                                 'Neighborhood and your prayer rounds all use it.'
                           : 'Your neighborhood is this many homes nearest your '
-                                'home. Home, Neighborhood and your prayer '
-                                'rounds all use it.',
+                                'home, all within '
+                                '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}. '
+                                'Home, Neighborhood and your prayer rounds all '
+                                'use it.',
                     ),
                     SizedBox(height: 8.h),
-                    Text('Nearest $homes homes', style: _valueStyle),
+                    Text(
+                      'Up to $homes homes within '
+                      '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
+                      style: _valueStyle,
+                    ),
                     SizedBox(height: 8.h),
                     OptionChips(
                       options: SearchRange.options,

@@ -69,7 +69,9 @@ function buildReverseUrl({ latitude, longitude, recs, miles, apartments = true }
     lat: latitude.toFixed(6),
     long: longitude.toFixed(6),
     recs: String(recs),
-    dist: String(miles),
+    // Miles; fractions allowed (150 m ≈ 0.094 mi), rounded UP to 0.001 so
+    // the scan always reaches the radius the cache records.
+    dist: String(Math.ceil(miles * 1000) / 1000),
     opt: `IncludeApartments:${apartments ? 'on' : 'off'};IncludeUndeliverable:off;IncludeEmptyLots:off`,
     format: 'json',
   });

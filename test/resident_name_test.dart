@@ -116,9 +116,14 @@ void main() {
         expect((await doc().get()).data()!['notes'], 'Met on Sunday');
 
         // A status change without a name change leaves the name alone.
+        // (Still prayed: a plain merge, not a prayer transaction.)
         await repo.saveStatus(
           uid: 'alice',
-          household: _home().copyWith(isVisited: true, notes: 'Met on Sunday'),
+          household: _home().copyWith(
+            isPrayed: true,
+            isVisited: true,
+            notes: 'Met on Sunday',
+          ),
           wasPrayed: true,
         );
         final data = (await doc().get()).data()!;

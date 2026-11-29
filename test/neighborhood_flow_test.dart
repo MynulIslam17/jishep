@@ -6,15 +6,19 @@ import 'package:gps_cielo/core/utils/search_range.dart';
 void main() {
   group('the daily goal fits the neighborhood', () {
     test('a goal within the neighborhood is kept', () {
-      expect(SearchRange.clampGoal(5, 10), 5);
-      expect(SearchRange.clampGoal(10, 10), 10);
-      expect(SearchRange.clampGoal(15, 25), 15);
+      expect(SearchRange.clampGoal(1, 5), 1);
+      expect(SearchRange.clampGoal(2, 5), 2);
+      expect(SearchRange.clampGoal(2, 10), 2);
+      expect(SearchRange.clampGoal(2, 2), 2);
     });
 
     test('a goal above it drops to the largest that fits', () {
-      expect(SearchRange.clampGoal(15, 10), 10);
-      expect(SearchRange.clampGoal(10, 5), 5);
-      expect(SearchRange.clampGoal(15, 5), 5);
+      // Old goals (up to 15) above a neighborhood: the largest offered
+      // goal that fits (never above the daily prayer limit).
+      expect(SearchRange.clampGoal(15, 10), 2);
+      expect(SearchRange.clampGoal(15, 5), 2);
+      expect(SearchRange.clampGoal(2, 1), 1);
+      expect(SearchRange.clampGoal(5, 1), 1);
     });
 
     test('every neighborhood size leaves at least one goal to pick', () {

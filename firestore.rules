@@ -53,6 +53,52 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------
+    // Daily prayer limit (client requirement 2026-11-28): at most 2 new
+    // prayers per user per prayer day. The prayer day is the calendar day
+    // in US Central Standard Time (UTC-6, all year), computed from the
+    // SERVER's clock (request.time), so app restarts, device clocks or a
+    // second phone cannot change it. users/{uid}/prayer_days/{day}.ids
+    // lists the prayer events created that day; a prayer event and the
+    // status's new prayedAt are accepted only in the same batch that adds
+    // the event to today's list (max 2). Undoing a prayer made today
+    // removes it from the list in the same batch.
+    // ---------------------------------------------------------------
+    function pad2(n) {
+      return (n < 10 ? '0' : '') + string(n);
+    }
+
+    function dayKeyOf(t) {
+      return string(t.year()) + '-' + pad2(t.month()) + '-' + pad2(t.day());
+    }
+
+    function prayerDayAt(offsetMinutes) {
+      return dayKeyOf(request.time - duration.value(360, 'm')
+        + duration.value(offsetMinutes, 'm'));
+    }
+
+    // Today's prayer day. 2 minutes of tolerance either side of midnight
+    // for the phone's clock (the app computes the same key).
+    function isPrayerDay(day) {
+      return day == prayerDayAt(0) || day == prayerDayAt(-2)
+        || day == prayerDayAt(2);
+    }
+
+    function prayerDayPath(uid, day) {
+      return /databases/$(database)/documents/users/$(uid)/prayer_days/$(day);
+    }
+
+    function prayerLogPath(uid, eventId) {
+      return /databases/$(database)/documents/users/$(uid)/prayer_log/$(eventId);
+    }
+
+    // After this batch, event [eventId] is one of today's counted prayers.
+    function countedToday(uid, day, eventId) {
+      return isPrayerDay(day)
+        && existsAfter(prayerDayPath(uid, day))
+        && getAfter(prayerDayPath(uid, day)).data.ids.hasAny([eventId]);
+    }
+
+    // ---------------------------------------------------------------
     // users/{uid}: profile, home location and prayer preferences.
     // ---------------------------------------------------------------
     function validProfile() {
@@ -147,7 +193,15 @@ service cloud.firestore {
           && data().keys().hasOnly([
               'isPrayed', 'isVisited', 'isInvited', 'hasFollowUp',
               'followUpDate', 'notes', 'residentName', 'address',
-              'prayedAt', 'updatedAt'])
+              'prayedAt', 'prayerRoundId', 'prayerDay', 'updatedAt'])
+          // A NEW prayer (prayedAt written) must be one of today's (max 2)
+          // counted prayers: see "Daily prayer limit" above.
+          && (!('prayedAt' in changed())
+              || data().get('prayedAt', null) == null
+              || (data().get('prayerRoundId', null) is string
+                  && data().get('prayerDay', null) is string
+                  && countedToday(uid, data().prayerDay,
+                       data().prayerRoundId + '_' + householdId)))
           && data().isPrayed is bool
           && data().isVisited is bool
           && data().isInvited is bool
@@ -198,14 +252,59 @@ service cloud.firestore {
           && verified()
           && eventId.size() <= 200
           && data().keys().hasOnly(['householdId', 'roundId', 'prayedAt',
-                                    'createdAt'])
+                                    'createdAt', 'prayerDay'])
           && data().householdId is string
           && data().householdId.size() <= 128
           && data().roundId is string
           && data().roundId.size() <= 40
           && eventId == data().roundId + '_' + data().householdId
           && data().prayedAt is timestamp
-          && data().createdAt == request.time;
+          && data().createdAt == request.time
+          // Counted against today's limit in the same batch.
+          && data().get('prayerDay', null) is string
+          && countedToday(uid, data().prayerDay, eventId);
+      }
+
+      // Today's counted prayers (see "Daily prayer limit"). Only the app's
+      // batches change it, one prayer at a time; it can never be deleted
+      // or reset by the client (account deletion: Cloud Function).
+      match /prayer_days/{day} {
+        function oldIds() {
+          return resource == null ? [] : resource.data.ids;
+        }
+        function newIds() {
+          return request.resource.data.ids;
+        }
+        // One more prayer: the new event is appended and is created by
+        // this same batch.
+        function addsOne() {
+          let n = newIds();
+          let added = n[n.size() - 1];
+          return n.size() == oldIds().size() + 1
+            && n == oldIds().concat([added])
+            && added is string && added.size() <= 200
+            && !exists(prayerLogPath(uid, added))
+            && existsAfter(prayerLogPath(uid, added));
+        }
+        // Undo of a prayer made today: its event is deleted by this batch.
+        function removesOne() {
+          let gone = oldIds().removeAll(newIds());
+          return newIds().size() == oldIds().size() - 1
+            && gone.size() == 1
+            && newIds() == oldIds().removeAll(gone)
+            && exists(prayerLogPath(uid, gone[0]))
+            && !existsAfter(prayerLogPath(uid, gone[0]));
+        }
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && verified()
+          && isPrayerDay(day)
+          && data().keys().hasOnly(['ids', 'updatedAt'])
+          && data().ids is list
+          && data().ids.size() <= 2
+          && data().updatedAt == request.time
+          && (addsOne() || removesOne());
+        allow delete: if false;
       }
 
       // Prayer rounds: the homes in each round (the same neighborhood).
@@ -288,6 +387,57 @@ service cloud.firestore {
       allow read, delete: if signedIn()
         && resource.data.uid == request.auth.uid;
       allow update: if false;
+    }
+
+    // Contact Support tickets (app 1.0.2+). The user creates a ticket for
+    // themself only, rate-limited by support_rate/{uid} in the same batch
+    // (one per minute, five per UTC day). Delivery fields (email*) are
+    // written by the Cloud Function only; the user may read their own
+    // tickets (to see whether the email went out) and delete them
+    // (account deletion). Nobody else can read them; staff use the
+    // console / Admin SDK.
+    function supportRatePath() {
+      return /databases/$(database)/documents/support_rate/$(request.auth.uid);
+    }
+
+    match /support_tickets/{ticketId} {
+      allow create: if signedIn()
+        && verified()
+        && ticketId.size() <= 64
+        && data().keys().hasOnly(['uid', 'email', 'name', 'phone', 'subject',
+                                  'message', 'platform', 'appVersion',
+                                  'status', 'emailStatus', 'createdAt'])
+        && data().uid == request.auth.uid
+        && data().message is string
+        && data().message.size() >= 10
+        && data().message.size() <= 5000
+        && optString('email', 254)
+        && optString('name', 100)
+        && optString('phone', 20)
+        && optString('subject', 120)
+        && optString('platform', 20)
+        && optString('appVersion', 40)
+        && data().status == 'open'
+        && data().emailStatus == 'pending'
+        && data().createdAt == request.time
+        && getAfter(supportRatePath()).data.lastAt == request.time;
+      allow read, delete: if signedIn()
+        && resource.data.uid == request.auth.uid;
+      allow update: if false;
+    }
+
+    match /support_rate/{uid} {
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && data().keys().hasOnly(['lastAt', 'day', 'count'])
+        && data().lastAt == request.time
+        && data().day == dayKeyOf(request.time)
+        && (resource == null
+            || request.time > resource.data.lastAt + duration.value(60, 's'))
+        && data().count == (resource == null || resource.data.day != data().day
+            ? 1 : resource.data.count + 1)
+        && data().count <= 5;
+      allow delete: if false;
     }
 
     // Shared Melissa property cache, discovery locks and credit counters:

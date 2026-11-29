@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:get/get.dart';
@@ -400,7 +401,11 @@ class HomeScreen extends GetView<HomeController> {
                 Positioned(
                   left: 10.w,
                   top: 10.h,
-                  child: _MapChip(text: 'Nearest $count homes'),
+                  child: _MapChip(
+                    text:
+                        '$count ${count == 1 ? 'home' : 'homes'} within '
+                        '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
+                  ),
                 ),
                 // The map is still; a tap anywhere opens Neighborhood.
                 Positioned.fill(

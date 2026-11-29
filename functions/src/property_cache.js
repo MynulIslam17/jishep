@@ -216,7 +216,8 @@ async function loadScans(scope, lat, lon, { maxScanMeters, searchMeters, now }) 
  * Returns {records, completeness, coveredMeters, unresolved, stats, reads}.
  */
 async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) {
-  const searchMeters = cfg.maxMiles * MILE_M;
+  // At most 150 m (owners.js MAX_SEARCH_METERS); older configs in miles.
+  const searchMeters = cfg.searchMeters || cfg.maxMiles * MILE_M;
   const { scans, expired, reads: scanReads } = await loadScans(scope, latitude, longitude, {
     maxScanMeters: cfg.maxScanMiles * MILE_M, searchMeters, now,
   });
@@ -233,7 +234,11 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
       byId.set(c.id, { ...c, distanceMeters: haversineMeters(latitude, longitude, c.latitude, c.longitude) });
     }
   }
-  const all = [...byId.values()].sort((a, b) => a.distanceMeters - b.distanceMeters);
+  // Only addresses inside the search disc: nothing farther is ever shown
+  // or bought.
+  const all = [...byId.values()]
+    .filter((c) => c.distanceMeters <= searchMeters)
+    .sort((a, b) => a.distanceMeters - b.distanceMeters);
   stats.candidates = all.length;
   const covered = coveredRadius(latitude, longitude,
     scans.map((s) => ({ latitude: s.center.latitude, longitude: s.center.longitude, radius: s.coveredMeters })),
@@ -243,6 +248,9 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   const unresolved = [];
   const parcels = new Set();
   let firstUnresolved = Infinity;
+  // Resolved addresses nearer than every unresolved one (lookups go
+  // nearest first, so these are the area's nearest addresses).
+  let leadingResolved = 0;
   const CHUNK = 60;
   let i = 0;
   while (i < all.length && named.length < target) {
@@ -265,6 +273,7 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
         continue;
       }
       stats.resolved++;
+      if (firstUnresolved === Infinity) leadingResolved++;
       if (p.status !== NAMED || !p.owner || !p.owner.name) { stats.excluded++; continue; }
       if (named.length >= target) continue;
       if (p.parcelId) {
@@ -287,6 +296,12 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   let completeness;
   if (!scans.length) completeness = expired ? 'expired' : 'unknown';
   else if (named.length >= target && lastNamed <= covered && firstUnresolved >= lastNamed) completeness = 'complete';
+  else if (!named.length && cfg.deadAreaLookups > 0 && leadingResolved >= cfg.deadAreaLookups) {
+    // Dead area: the nearest addresses were all looked up and none is a
+    // home with an owner (downtown blocks, shops, hotels). Nothing more is
+    // bought here; the result is "no homes" until the records expire.
+    completeness = 'empty';
+  }
   else if (covered >= searchMeters && !unresolved.some((c) => c.distanceMeters <= covered)) {
     // Every address in the whole search radius is resolved: fewer exist.
     completeness = named.length ? 'complete' : 'empty';
@@ -296,7 +311,7 @@ async function serveFromCache(scope, { latitude, longitude, target, now, cfg }) 
   const area = scans.reduce((a, x) => a + Math.PI * x.coveredMeters ** 2, 0);
   const density = area > 0 ? scans.reduce((a, x) => a + x.recordCount, 0) / area : 0;
   return {
-    records: named, completeness, coveredMeters: Math.round(covered), density,
+    records: named, completeness, coveredMeters: Math.round(covered), searchMeters, density,
     unresolved: unresolved.filter((c) => c.distanceMeters <= covered),
     scansNearPoint: scans.filter((s) => haversineMeters(latitude, longitude, s.center.latitude, s.center.longitude) <= 25),
     stats, reads: scanReads + stats.propertyReads,
@@ -331,9 +346,12 @@ function planMissing(served, { target, cfg }) {
   if (short > 0) {
     const want = Math.ceil(short / Math.max(0.05, cfg.namedRate));
     const fromKnown = Math.min(served.unresolved.length, want, cfg.maxLookups);
-    const knownEnough = served.unresolved.length * cfg.namedRate >= short;
+    // Every address of the search disc is already known (the stored scans
+    // cover it): a new scan would only return the same addresses.
+    const discKnown = served.coveredMeters >= served.searchMeters;
+    const knownEnough = discKnown || served.unresolved.length * cfg.namedRate >= short;
     // A scan at this very point already exists: another one returns the
-    // same addresses (Melissa returns at most 100), so it would not help.
+    // same addresses (Melissa returns at most `recs`), so it would not help.
     const scanNeeded = !knownEnough && !scanHere;
     exhaustedAtPoint = !knownEnough && scanHere;
     const lookups = scanNeeded ? Math.min(cfg.maxLookups, Math.max(fromKnown, want)) : fromKnown;

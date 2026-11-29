@@ -17,7 +17,7 @@ const { initializeApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
 const { enrichHousehold, EnrichError } = require('./enrich');
 const { discoverNearby, DiscoverError, reverseLookup } = require('./discover');
-const { discoverOwners, OwnerError, isVerifiedToken, isAppCheckVerified } = require('./owners');
+const { discoverOwners, checkNeighborhood, OwnerError, isVerifiedToken, isAppCheckVerified } = require('./owners');
 const { checkAddress, lookupProperty } = require('./melissa');
 
 initializeApp();
@@ -147,17 +147,20 @@ exports.discoverNearby = onCall(
 // recorded owner (Reverse GeoCoder + Property). OFF until the pilot is
 // approved AND Melissa confirms owner names may be shown:
 //   MELISSA_OWNER_DISCOVERY_ENABLED=true and MELISSA_ALLOW_OWNER_NAMES=true
-// Cost per new area: up to 100 x 2 (Reverse GeoCoder) + up to
-// MELISSA_OWNER_MAX_LOOKUPS x 9 (Property) credits; unused credits are
-// given back to the counters.
+// Neighborhood = at most 10 homes within 150 m (hard ceilings in
+// src/owners.js). Cost per new area: up to MELISSA_OWNER_REVERSE_RECORDS x 2
+// (Reverse GeoCoder, 150 m) + up to MELISSA_OWNER_MAX_LOOKUPS x 9 (Property)
+// credits; unused credits are given back to the counters.
 const OWNER_ENABLED = defineBoolean('MELISSA_OWNER_DISCOVERY_ENABLED', { default: false });
 const OWNER_PER_USER_DAILY = defineInt('MELISSA_OWNER_PER_USER_DAILY', { default: 5 });
 const OWNER_DAILY_CREDITS = defineInt('MELISSA_OWNER_DAILY_CREDITS', { default: 2000 });
-const OWNER_MAX_LOOKUPS = defineInt('MELISSA_OWNER_MAX_LOOKUPS', { default: 80 });
-const OWNER_RADIUS_MILES = defineInt('MELISSA_OWNER_RADIUS_MILES', { default: 1 });
+const OWNER_MAX_LOOKUPS = defineInt('MELISSA_OWNER_MAX_LOOKUPS', { default: 20 });
+// Search radius in meters; the code never goes above 150 whatever is set.
+const OWNER_RADIUS_METERS = defineInt('MELISSA_OWNER_RADIUS_METERS', { default: 150 });
+const OWNER_REVERSE_RECORDS = defineInt('MELISSA_OWNER_REVERSE_RECORDS', { default: 30 });
 const OWNER_SHARED_CACHE = defineBoolean('MELISSA_OWNER_SHARED_CACHE', { default: false });
 const OWNER_MONTHLY_CREDITS = defineInt('MELISSA_OWNER_MONTHLY_CREDITS', { default: 20000 });
-const OWNER_REQUEST_MAX_CREDITS = defineInt('MELISSA_OWNER_REQUEST_MAX_CREDITS', { default: 920 });
+const OWNER_REQUEST_MAX_CREDITS = defineInt('MELISSA_OWNER_REQUEST_MAX_CREDITS', { default: 240 });
 // Same as the scans (365): never re-buy an address a fresh scan still lists.
 const OWNER_NEGATIVE_CACHE_DAYS = defineInt('MELISSA_OWNER_NEGATIVE_CACHE_DAYS', { default: 365 });
 // Client coordinates farther than this from the saved home are refused
@@ -184,7 +187,8 @@ const ownerConfig = () => ({
   dailyCredits: OWNER_DAILY_CREDITS.value(),
   globalDailyCredits: GLOBAL_DAILY_CREDITS.value(),
   maxLookups: OWNER_MAX_LOOKUPS.value(),
-  maxMiles: OWNER_RADIUS_MILES.value(),
+  maxMeters: OWNER_RADIUS_METERS.value(),
+  reverseRecords: OWNER_REVERSE_RECORDS.value(),
   sharedCache: OWNER_SHARED_CACHE.value(),
   monthlyCredits: OWNER_MONTHLY_CREDITS.value(),
   perRequestMaxCredits: OWNER_REQUEST_MAX_CREDITS.value(),
@@ -236,6 +240,43 @@ exports.discoverOwners = onCall(
   },
 );
 
+// Signup "Yes, pray here": are there eligible houses within 150 m of the
+// spot being chosen? Same cache, limits and App Check as discoverOwners;
+// counts only. What it finds is cached for the home screen.
+exports.checkNeighborhood = onCall(
+  {
+    region: 'us-central1',
+    secrets: [MELISSA_CREDIT_LICENSE],
+    enforceAppCheck: ENFORCE_APP_CHECK,
+    timeoutSeconds: 120,
+    memory: '256MiB',
+    maxInstances: 5,
+  },
+  async (request) => {
+    const fetchImpl = emulatorFetch();
+    try {
+      const r = await checkNeighborhood({
+        db: getFirestore(),
+        uid: request.auth && request.auth.uid,
+        verified: isVerifiedToken(request.auth && request.auth.token),
+        appVerified: appVerified(request),
+        data: request.data,
+        key: MELISSA_CREDIT_LICENSE.value(),
+        config: ownerConfig(),
+        reverse: (params, k) => reverseLookup(params, k, { fetchImpl }),
+        property: (a, k, o) => lookupProperty(a, k, { ...o, fetchImpl }),
+        log: (entry) => logger.info({ ...entry, fn: 'checkNeighborhood' }),
+      });
+      logger.info({ event: 'spot_check', status: r.status, homes: r.homes, credits: r.credits });
+      return r;
+    } catch (e) {
+      if (e instanceof OwnerError) throw new HttpsError(e.code, e.reason);
+      logger.error({ event: 'spot_check', outcome: 'crash', message: String(e && e.message) });
+      throw new HttpsError('internal', 'internal');
+    }
+  },
+);
+
 // Pending discovery queue: resumes owner lookups that were refused for
 // budget reasons, oldest first, once the budget allows. With paid
 // discovery off (MELISSA_OWNER_DISCOVERY_ENABLED=false or
@@ -280,3 +321,67 @@ exports.cleanupDeletedUser = functionsV1.region('us-central1').auth.user().onDel
   const removed = await cleanupUser(getFirestore(), user.uid);
   logger.info({ event: 'cleanup', outcome: 'done', ...removed });
 });
+
+// Contact Support (src/support.js): the app saves a ticket in Firestore;
+// these functions email it to the church office and retry failures. The
+// SMTP password is a Secret Manager secret (never in the app or the repo):
+//   firebase functions:secrets:set SUPPORT_SMTP_PASSWORD --project gps-para-el-cielo
+// Host / user / sender / recipient are plain settings (.env.<project>).
+const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { defineString } = require('firebase-functions/params');
+const { deliverTicket, retryPending, markPending } = require('./support');
+const SUPPORT_SMTP_PASSWORD = defineSecret('SUPPORT_SMTP_PASSWORD');
+const SUPPORT_SMTP_HOST = defineString('SUPPORT_SMTP_HOST', { default: 'smtp.titan.email' });
+const SUPPORT_SMTP_PORT = defineInt('SUPPORT_SMTP_PORT', { default: 465 });
+const SUPPORT_SMTP_USER = defineString('SUPPORT_SMTP_USER', { default: 'office@gaccchurch.org' });
+const SUPPORT_EMAIL_FROM = defineString('SUPPORT_EMAIL_FROM', { default: 'GPS Para El Cielo <office@gaccchurch.org>' });
+const SUPPORT_EMAIL_TO = defineString('SUPPORT_EMAIL_TO', { default: 'office@gaccchurch.org' });
+
+let supportTransport = null;
+function supportSend() {
+  const pass = SUPPORT_SMTP_PASSWORD.value();
+  // Placeholder until the office mailbox password is set: tickets are kept
+  // (emailStatus failed: not_configured) and sent by the retry job later.
+  if (!pass || pass.trim() === 'NOT_SET') return null;
+  if (!supportTransport) {
+    const nodemailer = require('nodemailer');
+    const port = SUPPORT_SMTP_PORT.value();
+    supportTransport = nodemailer.createTransport({
+      host: SUPPORT_SMTP_HOST.value(), port, secure: port === 465,
+      auth: { user: SUPPORT_SMTP_USER.value(), pass },
+      connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 30000,
+    });
+  }
+  return (mail) => supportTransport.sendMail(mail);
+}
+const supportConfig = () => ({ to: SUPPORT_EMAIL_TO.value(), from: SUPPORT_EMAIL_FROM.value() });
+const supportOptions = {
+  region: 'us-central1', secrets: [SUPPORT_SMTP_PASSWORD], timeoutSeconds: 60,
+  memory: '256MiB', maxInstances: 3, retry: false,
+};
+
+const onTicket = (collection) => onDocumentCreated(
+  { ...supportOptions, document: `${collection}/{ticketId}` },
+  async (event) => {
+    const snap = event.data;
+    if (!snap) return;
+    if (!snap.get('emailStatus')) await markPending(snap.ref); // pre-1.0.2 apps
+    await deliverTicket({
+      db: getFirestore(), ref: snap.ref, send: supportSend(), config: supportConfig(),
+      log: (entry) => logger.info(entry),
+    });
+  },
+);
+exports.emailSupportTicket = onTicket('support_tickets');
+exports.emailSupportMessage = onTicket('support_messages');
+
+exports.retrySupportEmails = onSchedule(
+  { ...supportOptions, schedule: 'every 15 minutes', maxInstances: 1, retryCount: 0, timeoutSeconds: 300 },
+  async () => {
+    const out = await retryPending({
+      db: getFirestore(), send: supportSend(), config: supportConfig(),
+      log: (entry) => logger.info(entry),
+    });
+    logger.info({ event: 'support_retry_run', ...out });
+  },
+);

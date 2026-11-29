@@ -14,11 +14,16 @@ class AddressSuggestion {
   final double latitude;
   final double longitude;
 
+  /// A mapped house number (one home). False for a city, ZIP, county or a
+  /// street (its point is the middle of the area).
+  final bool exact;
+
   const AddressSuggestion({
     required this.title,
     required this.subtitle,
     required this.latitude,
     required this.longitude,
+    this.exact = true,
   });
 
   String get fullAddress => subtitle.isEmpty ? title : '$title, $subtitle';
@@ -31,6 +36,7 @@ class AddressSuggestion {
       latitude: latitude,
       longitude: longitude,
       source: source,
+      exact: exact,
     );
   }
 }
@@ -294,6 +300,9 @@ class PhotonAddressProvider implements AddressSearchProvider {
         subtitle: parts.join(', '),
         longitude: (coordinates[0] as num).toDouble(),
         latitude: (coordinates[1] as num).toDouble(),
+        // Only a mapped house number is one home; a typed number kept on a
+        // street suggestion still points at the street's middle.
+        exact: reverse || prop('housenumber') != null,
       );
       if (!seen.add(suggestion.fullAddress.toLowerCase())) continue;
 

@@ -97,15 +97,21 @@ test('owner names off: refused; discovery off: cache only, never a Melissa call'
   assert.equal(r.completeness, 'unknown');
   assert.equal(r.records.length, 0);
   assert.equal(r.missing.scanNeeded, true);
-  assert.equal(r.missing.estimatedCredits, 200 + 56 * 9); // 50 named at 90% → 56 lookups
+  // One 30-address scan (2 credits each) + 10 named at 90% → 12 lookups.
+  assert.equal(r.missing.estimatedCredits, 30 * 2 + 12 * 9);
   assert.equal(reverse.calls.length, 0);
   assert.equal((await usage()).ownerCredits, undefined);
 });
 
 test('input is checked', () => {
   assert.throws(() => validateOwners({ latitude: 51.5, longitude: -0.1 }), /outside_us/);
-  assert.throws(() => validateOwners({ ...POINT, target: 51 }), /bad_target/);
-  assert.equal(validateOwners(POINT).target, 50);
+  // Older apps asking for more than 10 get the 10-home maximum, not an error.
+  assert.equal(validateOwners({ ...POINT, target: 51 }).target, 10);
+  assert.equal(validateOwners({ ...POINT, target: 4 }).target, 4);
+  for (const bad of [0, -1, 1.5, 'x', 1001]) {
+    assert.throws(() => validateOwners({ ...POINT, target: bad }), /bad_target/);
+  }
+  assert.equal(validateOwners(POINT).target, 10);
 });
 
 test('keeps only same-address residential parcels with an owner; stores every answer once', async () => {
@@ -172,12 +178,13 @@ test('keeps only same-address residential parcels with an owner; stores every an
   const again = await run({ reverse: reverseWith(records), property: propertyFrom({}) });
   assert.equal(again.credits, 9);
   assert.equal(again.stats.lookups, 1);
-  assert.equal(again.completeness, 'complete'); // whole 1-mile radius resolved
+  assert.equal(again.completeness, 'complete'); // whole 150 m disc resolved
   assert.equal(again.records.length, 4);
 });
 
 test('stops looking up once the target is reached; nearest first; provably complete', async () => {
-  const records = Array.from({ length: 100 }, (_, i) => address(100 - i)); // farthest first
+  // Melissa returns `recs` (30) addresses, here farthest first.
+  const records = Array.from({ length: 30 }, (_, i) => address(30 - i));
   const property = propertyFrom({});
   const r = await run({ data: { ...POINT, target: 10 }, reverse: reverseWith(records), property,
     config: { ...ON, concurrency: 4 } });
@@ -187,21 +194,24 @@ test('stops looking up once the target is reached; nearest first; provably compl
   assert.deepEqual(r.records.map((x) => x.distanceMeters), [10, 20, 30, 40, 50, 60, 70, 80, 90, 100]);
   // 3 batches of 4: no more lookups than needed to cross the target.
   assert.equal(property.calls.length, 12);
-  assert.equal(r.credits, 100 * 2 + 12 * 9);
-  // 100 returned = Melissa's cap: complete only up to the farthest address.
-  assert.ok(r.coveredMeters >= 990 && r.coveredMeters <= 1000);
+  assert.equal(r.credits, 30 * 2 + 12 * 9);
+  // 30 returned = the recs cap: complete only up to the farthest address
+  // (300 m), which still covers the whole 150 m search disc.
+  assert.equal(r.coveredMeters, 150);
 });
 
 test('never invents: fewer named homes are returned as they are, and maxLookups caps spending', async () => {
   const records = Array.from({ length: 30 }, (_, i) => address(i + 1));
   const bodies = Object.fromEntries(records.map((a, i) => [a.mak, i % 3 === 0
     ? propertyBody(a.mak) : propertyBody(a.mak, { use: '170', group: 'Commercial' })]));
-  const r = await run({ reverse: reverseWith(records), property: propertyFrom(bodies), config: { ...ON, maxLookups: 20 } });
-  assert.equal(r.stats.lookups, 20);
-  assert.equal(r.records.length, 7);
+  // 14 addresses lie inside 150 m (5 of them residential); maxLookups 8
+  // stops after the nearest 8 (3 named).
+  const r = await run({ reverse: reverseWith(records), property: propertyFrom(bodies), config: { ...ON, maxLookups: 8 } });
+  assert.equal(r.stats.lookups, 8);
+  assert.equal(r.records.length, 3);
   assert.ok(r.records.every((x) => x.owner.name.endsWith('TEST')));
   assert.equal(r.coverage, 'partial');
-  assert.equal((await usage()).ownerCredits, 30 * 2 + 20 * 9);
+  assert.equal((await usage()).ownerCredits, 30 * 2 + 8 * 9);
 });
 
 test('same user again is free; other users pay unless the shared cache is on', async () => {
@@ -240,11 +250,12 @@ test('limits: per request, per user per day, app per day and per month', async (
   assert.equal(overDay.calls.length, 0);
   // A small per-request ceiling shrinks the lookups instead of refusing.
   const prop = propertyFrom({});
-  const dan = await run({ uid: 'dan', config: { ...ON, perRequestMaxCredits: 200 + 5 * 9 },
+  const dan = await run({ uid: 'dan', config: { ...ON, perRequestMaxCredits: 30 * 2 + 5 * 9 },
     reverse: reverseWith(Array.from({ length: 30 }, (_, i) => address(i + 1))), property: prop });
   assert.equal(prop.calls.length, 5);
-  assert.ok(dan.credits <= 245);
-  assert.equal((await run({ uid: 'eve', config: { ...ON, perRequestMaxCredits: 150 }, reverse: reverseWith([]) })).limited, 'request_budget');
+  assert.ok(dan.credits <= 30 * 2 + 5 * 9);
+  // A ceiling below one scan (30 x 2 = 60) refuses the request.
+  assert.equal((await run({ uid: 'eve', config: { ...ON, perRequestMaxCredits: 50 }, reverse: reverseWith([]) })).limited, 'request_budget');
 });
 
 test('out of credits: stops, pauses, keeps the finished work, serves it from the cache', async () => {
@@ -292,7 +303,7 @@ test('a crash part-way: the next request resumes, repeating no finished lookup',
 });
 
 test('100 simultaneous users, same uncached area: ONE paid discovery', async () => {
-  const records = Array.from({ length: 60 }, (_, i) => address(i + 1));
+  const records = Array.from({ length: 30 }, (_, i) => address(i + 1));
   const reverse = reverseWith(records);
   const property = propertyFrom({});
   const shared = { ...ON, sharedCache: true, perUserDaily: 100, waitMs: 10000, pollMs: 20 };
@@ -301,10 +312,10 @@ test('100 simultaneous users, same uncached area: ONE paid discovery', async () 
   })));
   assert.equal(reverse.calls.length, 1);
   assert.equal(new Set(property.calls).size, property.calls.length); // no address twice
-  assert.ok(property.calls.length <= 52);
-  assert.ok(results.every((x) => x.records.length === 50 && !x.pending));
+  assert.ok(property.calls.length <= 12); // 10 named, batches of 4
+  assert.ok(results.every((x) => x.records.length === 10 && !x.pending));
   assert.equal(results.filter((x) => !x.cached).length, 1);
-  assert.equal((await usage()).ownerCredits, 60 * 2 + property.calls.length * 9);
+  assert.equal((await usage()).ownerCredits, 30 * 2 + property.calls.length * 9);
 });
 
 test('a lease held by a crashed instance expires; waiting requests get pending', async () => {
@@ -336,13 +347,19 @@ test('expired cache: names are never served, and nothing is refreshed without pe
 test('the earlier per-area cache (owner_areas) is still served, free', async () => {
   const { areaKey } = require('../src/discover');
   await db.doc(`users/alice/owner_areas/${areaKey(POINT.latitude, POINT.longitude)}`).set({
-    records: [{ id: 'mel:1', line: '1 TEST ST', owner: { name: 'OWNER TEST' } }], coverage: 'partial', stats: {},
+    records: [
+      { id: 'mel:1', line: '1 TEST ST', owner: { name: 'OWNER TEST' }, latitude: POINT.latitude + 50 / 111195, longitude: POINT.longitude },
+      // Beyond 150 m, or without coordinates: never served.
+      { id: 'mel:2', line: '2 TEST ST', owner: { name: 'OWNER TEST' }, latitude: POINT.latitude + 400 / 111195, longitude: POINT.longitude },
+      { id: 'mel:3', line: '3 TEST ST', owner: { name: 'OWNER TEST' } },
+    ],
+    coverage: 'partial', stats: {},
     expiresAt: Timestamp.fromMillis(NOW.getTime() + 864e5),
   });
   const reverse = reverseWith([address(1)]);
   const r = await run({ reverse });
   assert.equal(r.completeness, 'legacy');
-  assert.equal(r.records.length, 1);
+  assert.deepEqual(r.records.map((x) => x.id), ['mel:1']);
   assert.equal(reverse.calls.length, 0);
 });
 

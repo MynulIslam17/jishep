@@ -57,7 +57,7 @@ class UserModel {
     this.churchAffiliation = '',
     this.homesPrayed = 0,
     this.visitsMade = 0,
-    this.dailyPrayerTarget = 5,
+    this.dailyPrayerTarget = SearchRange.defaultGoal,
     this.prayerCycleTarget = 20,
     this.radiusHomes = SearchRange.defaultHomes,
     this.searchRadiusKm = SearchRange.defaultKm,
@@ -82,7 +82,9 @@ class UserModel {
       churchAffiliation: json['churchAffiliation']?.toString() ?? '',
       homesPrayed: (json['homesPrayed'] as num?)?.toInt() ?? 0,
       visitsMade: (json['visitsMade'] as num?)?.toInt() ?? 0,
-      dailyPrayerTarget: (json['dailyPrayerTarget'] as num?)?.toInt() ?? 5,
+      dailyPrayerTarget: SearchRange.normalizeGoal(
+        (json['dailyPrayerTarget'] as num?)?.toInt(),
+      ),
       prayerCycleTarget: (json['prayerCycleTarget'] as num?)?.toInt() ?? 20,
       radiusHomes: SearchRange.normalize(
         (json['radiusHomes'] as num?)?.toInt(),

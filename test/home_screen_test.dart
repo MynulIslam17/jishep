@@ -107,8 +107,9 @@ void main() {
     tester,
   ) async {
     final now = DateTime.now();
+    // A full neighborhood (10 homes) and the default goal (2 a day).
     service.neighborhood.assignAll([
-      for (var i = 1; i <= 20; i++) home(i, prayedAt: i <= 2 ? now : null),
+      for (var i = 1; i <= 10; i++) home(i, prayedAt: i == 1 ? now : null),
     ]);
     await pump(tester);
 
@@ -116,26 +117,26 @@ void main() {
       find.textContaining(RegExp(r'^Good (morning|afternoon|evening), Maria$')),
       findsOneWidget,
     );
-    expect(find.text('2/20'), findsOneWidget);
-    expect(find.text('2 of 5 prayed today'), findsOneWidget);
-    expect(find.text('Nearest 20 homes'), findsOneWidget);
+    expect(find.text('1/10'), findsOneWidget);
+    expect(find.text('1 of 2 prayed today'), findsOneWidget);
+    expect(find.text('10 homes within 150 m'), findsOneWidget);
     expect(find.byKey(const ValueKey('home-view-all')), findsOneWidget);
-    expect(find.text('View all 20'), findsOneWidget);
+    expect(find.text('View all 10'), findsOneWidget);
 
-    // Today: the 2 prayed plus the next 3 nearest.
-    for (final id in ['h1', 'h2', 'h3', 'h4', 'h5']) {
+    // Today: the 1 prayed plus the next nearest.
+    for (final id in ['h1', 'h2']) {
       await tester.scrollUntilVisible(
         find.byKey(ValueKey('home-today-$id')),
         200,
       );
       expect(find.byKey(ValueKey('home-today-$id')), findsOneWidget);
     }
-    expect(find.byKey(const ValueKey('home-today-h6')), findsNothing);
+    expect(find.byKey(const ValueKey('home-today-h3')), findsNothing);
 
-    await tester.ensureVisible(find.byKey(const ValueKey('pray-chip-h3')));
+    await tester.ensureVisible(find.byKey(const ValueKey('pray-chip-h2')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('pray-chip-h3')));
-    expect(service.prayed, ['h3']);
+    await tester.tap(find.byKey(const ValueKey('pray-chip-h2')));
+    expect(service.prayed, ['h2']);
     expect(tester.takeException(), isNull);
   });
 

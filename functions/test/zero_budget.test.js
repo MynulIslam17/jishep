@@ -59,19 +59,31 @@ const ALL_ON = {
   perUserDailyLookups: 1000, verifyResidential: true, cacheDays: 30,
 };
 
-test('production settings: global daily credits 0, every paid switch off', () => {
+test('production settings: the approved paid limits (owner discovery on, capped)', () => {
   const env = prodEnv();
-  assert.equal(env.MELISSA_GLOBAL_DAILY_CREDITS, '0');
-  for (const k of ['MELISSA_OWNER_DISCOVERY_ENABLED', 'MELISSA_GAP_FILL_ENABLED']) {
-    assert.equal(env[k], 'false', k);
-  }
-  // Owner names and the shared cache are ON in production since 2026-11-23
-  // (project owner's direction); they serve stored records only, 0 credits.
+  // Paid owner discovery was turned ON by the project owner (2026-11-24),
+  // within these approved limits (2026-11-25 / 2026-11-28).
+  assert.equal(env.MELISSA_OWNER_DISCOVERY_ENABLED, 'true');
+  assert.equal(env.MELISSA_GLOBAL_DAILY_CREDITS, '9000');
+  assert.equal(env.MELISSA_OWNER_DAILY_CREDITS, '9000');
+  assert.equal(env.MELISSA_OWNER_MONTHLY_CREDITS, '9000');
+  assert.equal(env.MELISSA_OWNER_REQUEST_MAX_CREDITS, '240');
+  // Neighborhood: 10 homes within 150 m; one 30-address scan + 20 lookups.
+  assert.equal(env.MELISSA_OWNER_RADIUS_METERS, '150');
+  assert.equal(env.MELISSA_OWNER_REVERSE_RECORDS, '30');
+  assert.equal(env.MELISSA_OWNER_MAX_LOOKUPS, '20');
+  assert.ok(!('MELISSA_OWNER_RADIUS_MILES' in env)); // the old 1-mile setting is gone
+  assert.ok(30 * 2 + 20 * 9 <= Number(env.MELISSA_OWNER_REQUEST_MAX_CREDITS));
+  // The gap-filler stays off.
+  assert.equal(env.MELISSA_GAP_FILL_ENABLED, 'false');
+  // Paid calls only from genuine apps (App Check) and verified accounts.
+  assert.equal(env.MELISSA_REQUIRE_APP_CHECK, 'true');
+  assert.equal(env.MELISSA_OWNER_REQUIRE_VERIFIED, 'true');
+  // Owner names and the shared cache are ON in production since 2026-11-23.
   assert.equal(env.MELISSA_ALLOW_OWNER_NAMES, 'true');
   assert.equal(env.MELISSA_OWNER_SHARED_CACHE, 'true');
-  // Blueprint 2026-11-24: 365-day freshness, saved-home + verified gates.
+  // Blueprint 2026-11-24: 365-day freshness.
   assert.equal(env.MELISSA_CACHE_DAYS, '365');
-  assert.equal(env.MELISSA_OWNER_REQUIRE_VERIFIED, 'true');
   assert.ok(!('MELISSA_EMULATOR_LIVE' in env));
 });
 
@@ -79,7 +91,8 @@ test('the params library reads "0" as 0 (not unset, not the default)', () => {
   const { defineInt } = require('firebase-functions/params');
   const name = 'ZERO_BUDGET_TEST_PARAM';
   const param = defineInt(name, { default: 150 });
-  process.env[name] = prodEnv().MELISSA_GLOBAL_DAILY_CREDITS;
+  // A "0" setting (the kill value for any budget), as an .env file gives it.
+  process.env[name] = '0';
   assert.equal(param.value(), 0);
   delete process.env[name];
   assert.equal(param.value(), 0); // missing at runtime: 0 as well (fail closed)
@@ -194,11 +207,12 @@ test('every deployed function given the Melissa key also gets the app-wide budge
   const src = fs.readFileSync(path.join(ROOT, 'src/index.js'), 'utf8');
   const keyed = (src.match(/key: MELISSA_CREDIT_LICENSE\.value\(\)/g) || []).length;
   const budgeted = (src.match(/globalDailyCredits: GLOBAL_DAILY_CREDITS\.value\(\)/g) || []).length;
-  // enrichHousehold, discoverNearby, discoverOwners, processDiscoveryQueue
-  assert.equal(keyed, 4);
-  // The two owner paths share ownerConfig(), which carries the budget once.
+  // enrichHousehold, discoverNearby, discoverOwners, checkNeighborhood,
+  // processDiscoveryQueue
+  assert.equal(keyed, 5);
+  // The three owner paths share ownerConfig(), which carries the budget once.
   const owner = (src.match(/config: ownerConfig\(\)/g) || []).length;
-  assert.equal(owner, 2);
+  assert.equal(owner, 3);
   assert.equal(budgeted, keyed - owner + 1);
   assert.match(src.slice(src.indexOf('const ownerConfig')), /^const ownerConfig = \(\) => \(\{[\s\S]*?globalDailyCredits: GLOBAL_DAILY_CREDITS\.value\(\)[\s\S]*?\}\);/);
   assert.match(src, /defineInt\('MELISSA_GLOBAL_DAILY_CREDITS', \{ default: 0 \}\)/);

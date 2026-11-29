@@ -35,7 +35,11 @@ const { PROPERTY_CREDITS, lookupProperty } = require('./melissa');
 const { REVERSE_CREDITS_PER_RECORD, reverseLookup, areaKey } = require('./discover');
 const { QUEUE_DEFAULTS, QUEUE_REASONS, enqueueDiscovery } = require('./queue');
 
-const MAX_TARGET = 50;
+// Client requirement (2026-11-28): a neighborhood is AT MOST 10 homes, all
+// within 150 m of the saved home. Hard ceilings: no setting, client value
+// or old app version can raise them. Fewer homes are returned as they are.
+const MAX_TARGET = 10;
+const MAX_SEARCH_METERS = 150;
 
 const OWNER_DEFAULTS = {
   // App-wide limit over every endpoint (budget.js); 0 = no paid call.
@@ -43,13 +47,23 @@ const OWNER_DEFAULTS = {
   // May this function CALL Melissa (spend credits)? Off: cache-only.
   enabled: false,
   allowOwnerNames: false,
-  // Reverse GeoCoder radius and records (Melissa caps: 10 miles, 100).
-  maxMiles: 1,
-  // Largest scan radius ever stored (finds scans that reach the point).
+  // Search radius in meters (never above MAX_SEARCH_METERS = 150). A new
+  // Reverse GeoCoder scan asks for exactly this radius.
+  maxMeters: MAX_SEARCH_METERS,
+  // Largest scan radius ever stored (finds older 1-mile scans that still
+  // cover the 150 m disc, so they are reused at 0 credits).
   maxScanMiles: 1,
-  reverseRecords: 100,
-  // Property lookups per discovery (9 credits each).
-  maxLookups: 80,
+  // Addresses per new scan (2 credits each, only for addresses returned).
+  // A 150 m disc rarely holds more; capped scans still prove the nearest.
+  reverseRecords: 30,
+  // Property lookups per discovery (9 credits each): 10 homes at the pilot's
+  // named rate need ~12; 20 leaves room for exclusions.
+  maxLookups: 20,
+  // Dead-area stop: when the nearest this many addresses have all been
+  // looked up and none is a home with an owner (downtown, shops, hotels),
+  // the area is "no homes" and nothing more is bought there (this request
+  // or any later one). 0 = off.
+  deadAreaLookups: 6,
   concurrency: 4,
   // Condos, townhouses, mobile homes: residential, owner usually lives there.
   includeCondos: true,
@@ -60,8 +74,8 @@ const OWNER_DEFAULTS = {
   perUserDaily: 5,
   dailyCredits: 2000,
   monthlyCredits: 20000,
-  // Hard ceiling for one discovery (one Reverse + 80 Property = 920).
-  perRequestMaxCredits: 920,
+  // Hard ceiling for one discovery (one 30-address scan + 20 Property = 240).
+  perRequestMaxCredits: 240,
   // Owner records: fresh for this many days (MELISSA_CACHE_DAYS, 365 by
   // the 2026-11-24 blueprint). 0 = not stored. Expiry never deletes.
   cacheDays: 365,
@@ -124,11 +138,12 @@ function validateOwners(data) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new OwnerError('invalid-argument', 'bad_location');
     if (!inUs(lat, lon)) throw new OwnerError('invalid-argument', 'outside_us');
   }
-  const target = data.target == null ? MAX_TARGET : Number(data.target);
-  if (!Number.isInteger(target) || target < 1 || target > MAX_TARGET) {
+  const asked = data.target == null ? MAX_TARGET : Number(data.target);
+  if (!Number.isInteger(asked) || asked < 1 || asked > 1000) {
     throw new OwnerError('invalid-argument', 'bad_target');
   }
-  return { latitude: lat, longitude: lon, target };
+  // Older app versions ask for 50: served the 10-home maximum, not refused.
+  return { latitude: lat, longitude: lon, target: Math.min(asked, MAX_TARGET) };
 }
 
 /**
@@ -140,7 +155,14 @@ function validateOwners(data) {
  * the audited admin correction (src/location.js) does. Throws
  * `failed-precondition/no_primary_location` when no home is saved.
  */
-async function primaryLocation(db, uid, now = new Date()) {
+// Right after signup the app may ask for neighbors a moment before its
+// location write lands (seen in prod, ~100 ms apart). Wait briefly for it
+// instead of answering no_primary_location (total ~2.4 s, then refuse).
+const LOCATION_WAITS_MS = [300, 700, 1400];
+
+async function primaryLocation(db, uid, now = new Date(), {
+  waits = LOCATION_WAITS_MS, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+} = {}) {
   const ref = db.collection('primary_locations').doc(uid);
   const read = (snap) => {
     const lat = snap.exists ? snap.get('latitude') : null;
@@ -153,7 +175,18 @@ async function primaryLocation(db, uid, now = new Date()) {
     if (!inUs(pinned.latitude, pinned.longitude)) throw new OwnerError('failed-precondition', 'outside_us');
     return pinned;
   }
-  const saved = read(await db.collection('users').doc(uid).get());
+  const userRef = db.collection('users').doc(uid);
+  let saved = read(await userRef.get());
+  for (const ms of waits) {
+    if (saved) break;
+    await sleep(ms);
+    const again = read(await ref.get());
+    if (again) {
+      if (!inUs(again.latitude, again.longitude)) throw new OwnerError('failed-precondition', 'outside_us');
+      return again;
+    }
+    saved = read(await userRef.get());
+  }
   if (!saved) throw new OwnerError('failed-precondition', 'no_primary_location');
   if (!inUs(saved.latitude, saved.longitude)) throw new OwnerError('failed-precondition', 'outside_us');
   try {
@@ -394,6 +427,52 @@ function shape(served, target, extra = {}) {
 }
 
 /**
+ * The spot a user is choosing during signup (not saved yet). Location is
+ * chosen at signup only: once a primary location exists, only a point
+ * within the usual tolerance of it may be checked.
+ */
+async function candidatePoint(db, uid, input, cfg) {
+  if (input.latitude == null) throw new OwnerError('invalid-argument', 'bad_location');
+  const pinned = await db.collection('primary_locations').doc(uid).get();
+  const lat = pinned.exists ? pinned.get('latitude') : null;
+  const lon = pinned.exists ? pinned.get('longitude') : null;
+  if (typeof lat === 'number' && typeof lon === 'number'
+    && cache.haversineMeters(input.latitude, input.longitude, lat, lon) > cfg.locationToleranceMeters) {
+    throw new OwnerError('permission-denied', 'location_already_set');
+  }
+  return { latitude: input.latitude, longitude: input.longitude };
+}
+
+/**
+ * Signup check of the spot the user is choosing ("Yes, pray here"), before
+ * it is saved: the same cache-first discovery as the home screen (150 m,
+ * at most 10 houses, shared 365-day cache, every budget and the per-user
+ * daily limit for NEW areas; cached spots are free and unlimited). What is
+ * found is stored, so the home screen later reads it at 0 credits.
+ *
+ * Answers counts only (no names, no addresses):
+ *   status: 'homes' | 'no_homes' | 'incomplete' (retry, never "no homes")
+ *           | 'pending' (another request is looking it up) | 'limited'
+ *   homes, nearestHomeMeters (pin to the nearest eligible house), reason.
+ */
+async function checkNeighborhood(opts) {
+  const r = await discoverOwners({ ...opts, candidate: true, queue: false });
+  const homes = r.records.length;
+  const nearestHomeMeters = homes ? Math.min(...r.records.map((x) => x.distanceMeters)) : null;
+  let status;
+  if (homes > 0) status = 'homes';
+  else if (r.pending) status = 'pending';
+  else if (r.limited) status = 'limited';
+  else if (r.completeness === 'empty') status = 'no_homes';
+  else status = 'incomplete';
+  return {
+    status, homes, nearestHomeMeters, completeness: r.completeness,
+    ...(r.limited && homes === 0 ? { reason: r.limited } : {}),
+    cached: r.cached !== false, credits: r.credits || 0,
+  };
+}
+
+/**
  * Cache first, then (only when `enabled`) a controlled paid discovery for
  * exactly what is missing. Returns `{records, coverage, completeness,
  * coveredMeters, missing, stats, credits, cached, pending}`. Each record:
@@ -402,19 +481,22 @@ function shape(served, target, extra = {}) {
  *   classification: {kind, label, code, group}, yearBuilt}`.
  */
 async function discoverOwners({ db, uid, data, key, now = new Date(), config = {},
-  verified = false, appVerified = false, queue = true, expectJobId = null,
+  verified = false, appVerified = false, queue = true, expectJobId = null, candidate = false,
   reverse = reverseLookup, property = lookupProperty, log = () => {},
   clock = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const cfg = { ...OWNER_DEFAULTS, ...config };
   if (cfg.scanCacheDays == null) cfg.scanCacheDays = cfg.cacheDays;
+  // Never beyond 150 m, whatever the configuration says.
+  cfg.searchMeters = Math.min(MAX_SEARCH_METERS, Number(cfg.maxMeters) > 0 ? Number(cfg.maxMeters) : MAX_SEARCH_METERS);
   if (!cfg.allowOwnerNames) throw new OwnerError('failed-precondition', 'owner_names_disabled');
   if (!uid) throw new OwnerError('unauthenticated', 'sign_in_required');
   if (!(cfg.cacheDays > 0)) throw new OwnerError('failed-precondition', 'owner_cache_disabled');
   const input = validateOwners(data);
   const { target } = input;
-  // Server-authoritative point: the saved primary location only.
-  const home = await primaryLocation(db, uid, now);
-  if (input.latitude != null) {
+  // Server-authoritative point: the saved primary location only, except
+  // for a signup spot check (`candidate`, see checkNeighborhood).
+  const home = candidate ? await candidatePoint(db, uid, input, cfg) : await primaryLocation(db, uid, now, { sleep });
+  if (!candidate && input.latitude != null) {
     const away = cache.haversineMeters(input.latitude, input.longitude, home.latitude, home.longitude);
     if (away > cfg.locationToleranceMeters) {
       await countUsage(db, now, { deniedSecurity: 1 });
@@ -462,10 +544,15 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
     const legacy = await db.collection('users').doc(uid).collection('owner_areas')
       .doc(areaKey(latitude, longitude)).get();
     const exp = legacy.get('expiresAt');
-    if (legacy.exists && exp && exp.toMillis() > now.getTime() && (legacy.get('records') || []).length) {
+    const records = legacy.exists && exp && exp.toMillis() > now.getTime()
+      ? (legacy.get('records') || [])
+        .filter((r) => r && typeof r.latitude === 'number' && typeof r.longitude === 'number'
+          && cache.haversineMeters(latitude, longitude, r.latitude, r.longitude) <= cfg.searchMeters)
+        .slice(0, target)
+      : [];
+    if (records.length) {
       await countUsage(db, now, { ownerCacheHits: 1 });
       log({ event: 'owners', outcome: 'legacy_cache_hit' });
-      const records = legacy.get('records').slice(0, target);
       return {
         records, coverage: legacy.get('coverage'), completeness: 'legacy', coveredMeters: 0,
         stats: legacy.get('stats') || {}, credits: 0, cached: true, pending: false,
@@ -560,10 +647,27 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
       .set({ outOfCreditsAt: Timestamp.fromDate(now) }, { merge: true });
 
     if (plan.scanNeeded) {
-      const found = await reverse({
-        latitude, longitude, recs: cfg.reverseRecords, miles: cfg.maxMiles, apartments: false,
+      let miles = cfg.searchMeters / cache.MILE_M;
+      let found = await reverse({
+        latitude, longitude, recs: cfg.reverseRecords, miles, apartments: false,
       }, key);
       requests++;
+      // A fractional radius (0.094 mi) is not documented by Melissa. If it
+      // is refused or answers nothing, ask once more with 1 mile (same
+      // record cap; errors and empty answers cost nothing) so an area is
+      // never stored as "no homes" by mistake. Farther addresses are
+      // filtered out when served, and the stored coverage stays honest.
+      // Only an empty answer or a request Melissa rejected (not network,
+      // licence or credit errors, which a second call would not fix).
+      const rejected = found.status === 'error' && ['melissa_error', 'bad_response'].includes(found.error);
+      if (rejected || (found.status !== 'error' && !found.records.length)) {
+        miles = 1;
+        found = await reverse({
+          latitude, longitude, recs: cfg.reverseRecords, miles, apartments: false,
+        }, key);
+        requests++;
+        log({ event: 'owners', outcome: 'reverse_retry_1mi', records: found.records ? found.records.length : 0 });
+      }
       if (found.status === 'error') {
         await settleOwners(db, reservation, reserved, { undo: true });
         reservation = null;
@@ -575,7 +679,7 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
       spent += Math.min(cfg.reverseRecords, found.records.length) * REVERSE_CREDITS_PER_RECORD;
       dstats.addressesFound = found.records.length;
       await scope.scans.doc(cache.scanIdFor(latitude, longitude, cache.SCAN_OPTIONS)).set(cache.scanDoc({
-        latitude, longitude, records: found.records, recs: cfg.reverseRecords, miles: cfg.maxMiles,
+        latitude, longitude, records: found.records, recs: cfg.reverseRecords, miles,
         now, days: cfg.scanCacheDays,
       }));
       served = await serve();
@@ -620,8 +724,16 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
       named++;
     };
     // Nearest first, a few at a time, until enough named homes are found.
+    // Addresses already resolved before this request (all non-homes when
+    // nothing is named yet): counts toward the dead-area stop.
+    const resolvedBefore = served.stats.resolved || 0;
+    const deadArea = () => cfg.deadAreaLookups > 0 && named === 0
+      && resolvedBefore + dstats.lookups - dstats.errors >= cfg.deadAreaLookups;
     while (!stop && next < queue.length && budget > 0 && (named < target || cfg.completeCoverage)) {
-      const room = Math.min(cfg.concurrency, budget, queue.length - next);
+      if (deadArea()) { dstats.deadArea = true; break; }
+      const toDead = cfg.deadAreaLookups > 0 && named === 0
+        ? Math.max(1, cfg.deadAreaLookups - (resolvedBefore + dstats.lookups - dstats.errors)) : Infinity;
+      const room = Math.min(cfg.concurrency, budget, queue.length - next, toDead);
       const batch = queue.slice(next, next + room);
       next += room;
       budget -= room;
@@ -659,6 +771,6 @@ async function discoverOwners({ db, uid, data, key, now = new Date(), config = {
 }
 
 module.exports = {
-  OWNER_DEFAULTS, OwnerError, validateOwners, primaryLocation, isVerifiedToken, isAppCheckVerified, inUs,
-  classify, accepts, sameAddress, discoverOwners, reserveOwners, acquireLease,
+  OWNER_DEFAULTS, MAX_TARGET, MAX_SEARCH_METERS, OwnerError, validateOwners, primaryLocation, isVerifiedToken, isAppCheckVerified, inUs,
+  classify, accepts, sameAddress, discoverOwners, checkNeighborhood, reserveOwners, acquireLease,
 };

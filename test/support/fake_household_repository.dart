@@ -7,6 +7,8 @@ import 'package:gps_cielo/core/data/cell_source.dart';
 import 'package:gps_cielo/core/data/geo_search.dart';
 import 'package:gps_cielo/core/data/household_repository.dart';
 import 'package:gps_cielo/core/models/household_model.dart';
+import 'package:gps_cielo/core/utils/prayer_day.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:gps_cielo/core/models/prayer_round.dart';
 import 'package:gps_cielo/features/notifications/data/repositories/notification_repository.dart';
 
@@ -94,12 +96,21 @@ class FakeHouseholdRepository implements HouseholdRepository {
       preview: preview,
     ));
     final cells = cellArea(latitude: latitude, longitude: longitude);
-    if (preview || !FeatureFlags.melissaGapFill) return cells;
-    return GapFilledArea(
-      inner: cells,
-      service: gapFillService,
+    final AreaSearch source = preview || !FeatureFlags.melissaGapFill
+        ? cells
+        : GapFilledArea(
+            inner: cells,
+            service: gapFillService,
+            latitude: latitude,
+            longitude: longitude,
+          );
+    // The neighborhood limits, as HouseholdRepository.nearestArea applies.
+    return NeighborhoodLimitArea(
+      inner: source,
       latitude: latitude,
       longitude: longitude,
+      maxHomes: SearchRange.maxNeighbors,
+      maxMeters: SearchRange.maxNeighborMeters,
     );
   }
 
@@ -156,7 +167,11 @@ class FakeHouseholdRepository implements HouseholdRepository {
     required bool wasPrayed,
     bool nameChanged = false,
     String? roundId,
+    DateTime? now,
   }) async {
+    if (household.isPrayed && !wasPrayed && limitReached) {
+      throw const DailyPrayerLimitException();
+    }
     savedStatuses.add((uid: uid, householdId: household.id));
     savedRounds.add(roundId);
     if (nameChanged) {
@@ -165,6 +180,16 @@ class FakeHouseholdRepository implements HouseholdRepository {
     final error = failWith;
     if (error != null) throw error;
   }
+
+  /// When true, a new prayer is refused like the server's daily limit.
+  bool limitReached = false;
+
+  /// New prayers already counted today on the "server".
+  int prayersToday = 0;
+
+  @override
+  Future<int> countPrayersToday(String uid, {DateTime? now}) async =>
+      prayersToday;
 
   /// Prayer rounds on the "server", by user and round id.
   final rounds = <String, Map<String, PrayerRound>>{};

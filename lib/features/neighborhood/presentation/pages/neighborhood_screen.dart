@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:gps_cielo/core/utils/search_range.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:get/get.dart';
 import 'package:gps_cielo/core/constants/app_colors.dart';
@@ -29,7 +30,9 @@ class NeighborhoodScreen extends GetView<NeighborhoodController> {
         subtitle: Obx(() {
           final n = controller.households.length;
           final where = controller.centerLabel.value;
-          final lead = 'Nearest $n ${n == 1 ? 'home' : 'homes'}';
+          final lead =
+              '$n ${n == 1 ? 'home' : 'homes'} within '
+              '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}';
           return Text(
             where.isEmpty ? lead : '$lead · $where',
             key: const ValueKey('neighborhood-subtitle'),
@@ -337,7 +340,8 @@ class NeighborhoodScreen extends GetView<NeighborhoodController> {
                   ),
                   SizedBox(width: 4.w),
                   Text(
-                    'Nearest ${homes.length} homes',
+                    '${homes.length} ${homes.length == 1 ? 'home' : 'homes'} within '
+                    '${SearchRange.formatDistance(SearchRange.maxNeighborMeters)}',
                     style: AppTypography.label(
                       color: AppColors.primaryNavy,
                       fontSize: 11.5.sp,

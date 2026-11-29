@@ -26,8 +26,44 @@ const guest = () => env.unauthenticatedContext().firestore();
 const status = (over = {}) => ({
   isPrayed: true, isVisited: false, isInvited: false, hasFollowUp: false,
   followUpDate: null, notes: null, residentName: 'Demo Household 001',
-  address: 'Demo', prayedAt: new Date(), updatedAt: serverTimestamp(), ...over,
+  address: 'Demo', updatedAt: serverTimestamp(), ...over,
 });
+
+// The prayer day the rules use: the date in UTC-6 (US Central Standard).
+const prayerDay = (ms = Date.now()) => new Date(ms - 6 * 3600e3).toISOString().slice(0, 10);
+
+// What HouseholdRepository.saveStatus writes for a NEW prayer: status +
+// prayer event + today's counter, in ONE batch.
+async function pray(db, uid, householdId, { roundId = 'r0', day = prayerDay(), ids } = {}) {
+  const { writeBatch } = require('firebase/firestore');
+  const eventId = `${roundId}_${householdId}`;
+  const dayRef = doc(db, `users/${uid}/prayer_days/${day}`);
+  let before = ids;
+  if (!before) {
+    try { before = ((await getDoc(dayRef)).data() || {}).ids || []; } catch (_) { before = []; }
+  }
+  const b = writeBatch(db);
+  b.set(doc(db, `users/${uid}/household_status/${householdId}`),
+    status({ prayedAt: new Date(), prayerRoundId: roundId, prayerDay: day }), { merge: true });
+  b.set(doc(db, `users/${uid}/prayer_log/${eventId}`),
+    { householdId, roundId, prayedAt: new Date(), createdAt: serverTimestamp(), prayerDay: day });
+  b.set(dayRef, { ids: [...before, eventId], updatedAt: serverTimestamp() });
+  return b.commit();
+}
+
+// Undo of a prayer made today (event deleted, refunded from the counter).
+async function unpray(db, uid, householdId, { roundId = 'r0', day = prayerDay() } = {}) {
+  const { writeBatch, deleteField } = require('firebase/firestore');
+  const eventId = `${roundId}_${householdId}`;
+  const dayRef = doc(db, `users/${uid}/prayer_days/${day}`);
+  const ids = ((await getDoc(dayRef)).data() || {}).ids || [];
+  const b = writeBatch(db);
+  b.set(doc(db, `users/${uid}/household_status/${householdId}`),
+    status({ isPrayed: false, prayedAt: deleteField() }), { merge: true });
+  b.delete(doc(db, `users/${uid}/prayer_log/${eventId}`));
+  b.set(dayRef, { ids: ids.filter((x) => x !== eventId), updatedAt: serverTimestamp() });
+  return b.commit();
+}
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -267,19 +303,116 @@ test('unknown collections are denied by default', async () => {
   await assertFails(setDoc(doc(alice(), 'anything/x'), { a: 1 }));
 });
 
-test('prayer_log: owner appends events; id must match; private; bad fields rejected', async () => {
-  const event = (over = {}) => ({ householdId: 'mel:1', roundId: 'r0', prayedAt: new Date(), createdAt: serverTimestamp(), ...over });
-  await assertSucceeds(setDoc(doc(alice(), 'users/alice/prayer_log/r0_mel:1'), event()));
-  // Same home, next round: a separate event (history kept).
-  await assertSucceeds(setDoc(doc(alice(), 'users/alice/prayer_log/r9_mel:1'), event({ roundId: 'r9' })));
+test('prayer_log: owner appends events (counted today); id must match; private; bad fields rejected', async () => {
+  await assertSucceeds(pray(alice(), 'alice', 'mel:1'));
+  const day = prayerDay();
+  const event = (over = {}) => ({ householdId: 'mel:1', roundId: 'r0', prayedAt: new Date(), createdAt: serverTimestamp(), prayerDay: day, ...over });
+  // An event not counted in today's list is refused (no bypass of the limit).
+  await assertFails(setDoc(doc(alice(), 'users/alice/prayer_log/r9_mel:1'), event({ roundId: 'r9' })));
   await assertFails(setDoc(doc(alice(), 'users/alice/prayer_log/r0_mel:2'), event()));
   await assertFails(setDoc(doc(alice(), 'users/alice/prayer_log/r0_mel:1'), event({ extra: 1 })));
   await assertFails(setDoc(doc(alice(), 'users/alice/prayer_log/r0_mel:1'), event({ prayedAt: 'today' })));
-  await assertFails(setDoc(doc(aliceUnverified(), 'users/alice/prayer_log/r0_mel:3'), event({ householdId: 'mel:3' })));
+  await assertFails(pray(aliceUnverified(), 'alice', 'mel:3'));
   await assertFails(getDoc(doc(bob(), 'users/alice/prayer_log/r0_mel:1')));
   await assertFails(setDoc(doc(bob(), 'users/alice/prayer_log/r1_mel:1'), event({ roundId: 'r1' })));
   await assertFails(deleteDoc(doc(bob(), 'users/alice/prayer_log/r0_mel:1')));
   await assertSucceeds(deleteDoc(doc(alice(), 'users/alice/prayer_log/r0_mel:1')));
+});
+
+test('daily prayer limit: 2 per prayer day, enforced by the server', async () => {
+  await assertSucceeds(pray(alice(), 'alice', 'h1'));
+  await assertSucceeds(pray(alice(), 'alice', 'h2'));
+  // A third prayer the same day, in any form, is refused.
+  await assertFails(pray(alice(), 'alice', 'h3'));
+  // Forged counter: dropping earlier ids to make room.
+  await assertFails(pray(alice(), 'alice', 'h3', { ids: [] }));
+  await assertFails(pray(alice(), 'alice', 'h3', { ids: ['r0_h1'] }));
+  // Status alone with a new prayedAt (no counted event).
+  await assertFails(setDoc(doc(alice(), 'users/alice/household_status/h3'),
+    status({ prayedAt: new Date(), prayerRoundId: 'r0', prayerDay: prayerDay() }), { merge: true }));
+  await assertFails(setDoc(doc(alice(), 'users/alice/household_status/h3'), status({ prayedAt: new Date() }), { merge: true }));
+  // Another day key (tomorrow / yesterday) chosen by the client.
+  const tomorrow = prayerDay(Date.now() + 24 * 3600e3);
+  const yesterday = prayerDay(Date.now() - 24 * 3600e3);
+  await assertFails(pray(alice(), 'alice', 'h3', { day: tomorrow, ids: [] }));
+  await assertFails(pray(alice(), 'alice', 'h3', { day: yesterday, ids: [] }));
+  // A "second device" is the same account: same counter, still refused.
+  await assertFails(pray(passwordUser('alice', 'a@example.com'), 'alice', 'h4'));
+  // The counter cannot be deleted or reset.
+  await assertFails(deleteDoc(doc(alice(), `users/alice/prayer_days/${prayerDay()}`)));
+  await assertFails(setDoc(doc(alice(), `users/alice/prayer_days/${prayerDay()}`), { ids: [], updatedAt: serverTimestamp() }));
+  // Others cannot read or write it.
+  await assertFails(getDoc(doc(bob(), `users/alice/prayer_days/${prayerDay()}`)));
+  await assertSucceeds(getDoc(doc(alice(), `users/alice/prayer_days/${prayerDay()}`)));
+  // Edits that are not new prayers still work (notes, visits).
+  await assertSucceeds(setDoc(doc(alice(), 'users/alice/household_status/h1'), { notes: 'Called', isPrayed: true, isVisited: true, isInvited: false, hasFollowUp: false, updatedAt: serverTimestamp() }, { merge: true }));
+});
+
+test('daily prayer limit: undoing a prayer made today frees its place', async () => {
+  await assertSucceeds(pray(alice(), 'alice', 'h1'));
+  await assertSucceeds(pray(alice(), 'alice', 'h2'));
+  await assertSucceeds(unpray(alice(), 'alice', 'h2'));
+  await assertSucceeds(pray(alice(), 'alice', 'h3'));
+  await assertFails(pray(alice(), 'alice', 'h4'));
+  // A refund without deleting the event is refused.
+  const { writeBatch } = require('firebase/firestore');
+  const db = alice();
+  const b = writeBatch(db);
+  b.set(doc(db, `users/alice/prayer_days/${prayerDay()}`), { ids: ['r0_h1'], updatedAt: serverTimestamp() });
+  await assertFails(b.commit());
+});
+
+test('support_tickets: own ticket with rate limit; private; server-only delivery fields', async () => {
+  const { writeBatch, getDoc: get } = require('firebase/firestore');
+  const ticket = (over = {}) => ({
+    uid: 'alice', email: 'a@example.com', name: 'Alice', subject: 'Help', message: 'The map does not load for me.',
+    platform: 'android', appVersion: '1.0.2', status: 'open', emailStatus: 'pending', createdAt: serverTimestamp(), ...over,
+  });
+  const send = async (db, id, t, rate) => {
+    const b = writeBatch(db);
+    b.set(doc(db, `support_tickets/${id}`), t);
+    if (rate !== null) b.set(doc(db, 'support_rate/alice'), rate || { lastAt: serverTimestamp(), day: new Date().toISOString().slice(0, 10), count: 1 });
+    return b.commit();
+  };
+  // Without the rate counter in the same batch: refused.
+  await assertFails(send(alice(), 't0', ticket(), null));
+  // Bad shapes.
+  await assertFails(send(alice(), 't0', ticket({ uid: 'bob' })));
+  await assertFails(send(alice(), 't0', ticket({ message: 'short' })));
+  await assertFails(send(alice(), 't0', ticket({ message: 'x'.repeat(5001) })));
+  await assertFails(send(alice(), 't0', ticket({ emailStatus: 'sent' })));
+  await assertFails(send(alice(), 't0', ticket({ emailSentAt: new Date() })));
+  await assertFails(send(aliceUnverified(), 't0', ticket()));
+  await assertFails(send(guest(), 't0', ticket()));
+  // Good.
+  await assertSucceeds(send(alice(), 't1', ticket()));
+  // Duplicate submission of the same ticket id: refused (no update).
+  await assertFails(send(alice(), 't1', ticket(), { lastAt: serverTimestamp(), day: new Date().toISOString().slice(0, 10), count: 2 }));
+  // A second ticket within a minute: refused (spam).
+  await assertFails(send(alice(), 't2', ticket(), { lastAt: serverTimestamp(), day: new Date().toISOString().slice(0, 10), count: 2 }));
+  // Privacy.
+  await assertSucceeds(get(doc(alice(), 'support_tickets/t1')));
+  await assertFails(get(doc(bob(), 'support_tickets/t1')));
+  await assertFails(getDocs(collection(bob(), 'support_tickets')));
+  await assertFails(getDocs(collection(alice(), 'support_tickets')));
+  await assertSucceeds(getDocs(query(collection(alice(), 'support_tickets'), where('uid', '==', 'alice'))));
+  await assertFails(updateDoc(doc(alice(), 'support_tickets/t1'), { emailStatus: 'sent' }));
+  await assertFails(deleteDoc(doc(bob(), 'support_tickets/t1')));
+  await assertFails(deleteDoc(doc(alice(), 'support_rate/alice')));
+  await assertSucceeds(deleteDoc(doc(alice(), 'support_tickets/t1')));
+});
+
+test('support_rate: at most 5 tickets per UTC day', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'support_rate/alice'), { lastAt: new Date(Date.now() - 3600e3), day, count: 5 });
+  });
+  const { writeBatch } = require('firebase/firestore');
+  const db = alice();
+  const b = writeBatch(db);
+  b.set(doc(db, 'support_tickets/t9'), { uid: 'alice', message: 'Another long enough message', status: 'open', emailStatus: 'pending', createdAt: serverTimestamp() });
+  b.set(doc(db, 'support_rate/alice'), { lastAt: serverTimestamp(), day, count: 6 });
+  await assertFails(b.commit());
 });
 
 test('prayer_rounds: owner records round membership; others denied', async () => {

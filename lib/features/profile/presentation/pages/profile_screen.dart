@@ -203,7 +203,7 @@ class ProfileScreen extends GetView<ProfileController> {
                             icon: Icons.star_border_rounded,
                             title: 'Prayer preferences',
                             subtitle:
-                                '${controller.user.value?.dailyPrayerTarget ?? 5} households per day · '
+                                '${controller.user.value?.dailyPrayerTarget ?? SearchRange.defaultGoal} households per day · '
                                 '${SearchRange.neighborhoodSummary(controller.user.value?.radiusHomes ?? SearchRange.defaultHomes, controller.user.value?.searchRadiusKm ?? SearchRange.defaultKm)}',
                             onTap: () =>
                                 ProfilePrayerPreferencesBottomSheet.show(
@@ -213,7 +213,7 @@ class ProfileScreen extends GetView<ProfileController> {
                                           .user
                                           .value
                                           ?.dailyPrayerTarget ??
-                                      5,
+                                      SearchRange.defaultGoal,
                                   initialRadius:
                                       controller.user.value?.radiusHomes ??
                                       SearchRange.defaultHomes,

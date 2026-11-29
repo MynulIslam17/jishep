@@ -58,16 +58,17 @@ void main() {
     final a = area(seeded(), (data) async {
       sent = data;
       return {
-        'records': [for (var i = 1; i <= 23; i++) owned(i)],
+        'records': [for (var i = 1; i <= 7; i++) owned(i)],
         'coverage': 'partial',
-        'stats': {'addressesFound': 100, 'lookups': 80, 'named': 23},
+        'stats': {'addressesFound': 30, 'lookups': 80, 'named': 7},
       };
     });
-    await a.ensure(50);
-    expect(sent, {'latitude': lat, 'longitude': lng, 'target': 50});
+    await a.ensure(10);
+    // The neighborhood maximum (SearchRange.maxNeighbors) is asked for.
+    expect(sent, {'latitude': lat, 'longitude': lng, 'target': 10});
     expect(a.unavailableReason, isNull);
     expect(a.isComplete, isTrue);
-    expect(a.records.length, 23); // no placeholders up to 50
+    expect(a.records.length, 7); // no placeholders up to 10
     expect(a.records.every((r) => r.ownerName != null), isTrue);
     expect(a.records.any((r) => r.id.startsWith('ovt')), isFalse);
     expect(a.result!.full, isFalse);

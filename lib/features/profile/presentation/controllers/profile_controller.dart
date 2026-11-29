@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:get/get.dart';
+import 'package:gps_cielo/features/legal/legal_info.dart';
+import 'package:gps_cielo/core/data/user_repository.dart';
 import 'package:gps_cielo/core/models/user_model.dart';
 import 'package:gps_cielo/core/utils/firebase_error_mapper.dart';
 import 'package:gps_cielo/core/utils/show_snackbar.dart';
@@ -181,22 +183,82 @@ class ProfileController extends GetxController {
     }
   }
 
-  Future<void> sendSupportMessage(String message) async {
-    final current = _authController.currentUser.value;
-    if (message.trim().isEmpty || current == null) return;
+  /// Shortest and longest Contact Support message (same as the server).
+  static const int supportMinLength = 10;
+  static const int supportMaxLength = 5000;
 
-    try {
-      await _service.sendSupportMessage(current, message.trim());
-      SnackbarService.showSuccess(
-        'Message Sent',
-        'Support team will contact you shortly.',
-      );
-    } catch (error) {
-      SnackbarService.showError(
-        'Message Not Sent',
-        FirebaseErrorMapper.message(error),
+  /// Saves the message as a support ticket, then waits briefly for the
+  /// server to report whether the email reached the office. "Sent" is
+  /// said only when the server confirms the email was accepted; otherwise
+  /// the ticket is saved and the server keeps retrying.
+  Future<SupportResult> sendSupportMessage(String message) async {
+    final current = _authController.currentUser.value;
+    final text = message.trim();
+    if (current == null) {
+      return const SupportResult(
+        SupportOutcome.failed,
+        'Please sign in again to contact support.',
       );
     }
+    if (text.length < supportMinLength) {
+      return const SupportResult(
+        SupportOutcome.invalid,
+        'Please write at least $supportMinLength characters.',
+      );
+    }
+    final String ticketId;
+    try {
+      ticketId = await _service.sendSupportMessage(
+        current,
+        text.length > supportMaxLength
+            ? text.substring(0, supportMaxLength)
+            : text,
+      );
+    } on SupportLimitException catch (e) {
+      return SupportResult(SupportOutcome.limited, e.message);
+    } catch (error) {
+      return SupportResult(
+        SupportOutcome.failed,
+        'Your message was not sent. ${FirebaseErrorMapper.message(error)}',
+      );
+    }
+    final ref = ticketId.substring(0, 6).toUpperCase();
+    final status = await _deliveryStatus(ticketId);
+    if (status == 'sent') {
+      return SupportResult(
+        SupportOutcome.sent,
+        'Your message (ticket $ref) was emailed to ${LegalInfo.contactEmail}. '
+        'The office will reply to your email.',
+        ticket: ref,
+      );
+    }
+    return SupportResult(
+      SupportOutcome.saved,
+      'Your message is saved (ticket $ref). It will be emailed to '
+      '${LegalInfo.contactEmail} automatically; you do not need to send it '
+      'again.',
+      ticket: ref,
+    );
+  }
+
+  /// The server's delivery state within [wait] (`pending` when unknown).
+  Future<String> _deliveryStatus(
+    String ticketId, {
+    Duration wait = const Duration(seconds: 15),
+  }) async {
+    var last = 'pending';
+    try {
+      await for (final s in _service.watchSupportDelivery(ticketId).timeout(
+        wait,
+        onTimeout: (sink) => sink.close(),
+      )) {
+        last = s;
+        if (s == 'sent' || s == 'gave_up') break;
+      }
+    } catch (_) {
+      // The ticket is saved; delivery is the server's job.
+    }
+    return last;
   }
 
   /// Sends an SMS code to [pendingPhone] and opens the code screen. Once
@@ -286,4 +348,19 @@ class ProfileController extends GetxController {
     phoneController.dispose();
     super.onClose();
   }
+}
+
+enum SupportOutcome { sent, saved, limited, invalid, failed }
+
+/// What happened to a Contact Support message (shown in the sheet).
+class SupportResult {
+  const SupportResult(this.outcome, this.message, {this.ticket});
+
+  final SupportOutcome outcome;
+  final String message;
+  final String? ticket;
+
+  /// The ticket is stored (emailed now or by the server's retries).
+  bool get saved =>
+      outcome == SupportOutcome.sent || outcome == SupportOutcome.saved;
 }

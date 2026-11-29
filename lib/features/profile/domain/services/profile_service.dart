@@ -68,11 +68,21 @@ class ProfileService {
     return encoded;
   }
 
-  Future<void> sendSupportMessage(UserModel user, String message) {
-    return _userRepository.sendSupportMessage(
+  /// Saves a Contact Support ticket; returns its id.
+  Future<String> sendSupportMessage(UserModel user, String message) {
+    return _userRepository.sendSupportTicket(
       uid: user.id,
       email: user.email,
+      name: user.fullName,
+      phone: user.phone,
       message: message,
+      platform: GetPlatform.isIOS
+          ? 'ios'
+          : (GetPlatform.isAndroid ? 'android' : null),
     );
   }
+
+  /// Delivery states of a ticket's email, as the server records them.
+  Stream<String> watchSupportDelivery(String ticketId) =>
+      _userRepository.watchSupportDelivery(ticketId);
 }
