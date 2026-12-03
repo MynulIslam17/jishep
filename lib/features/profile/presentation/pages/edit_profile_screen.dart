@@ -10,19 +10,43 @@ import 'package:gps_cielo/shared/widgets/avatar/user_avatar_image.dart';
 import 'package:gps_cielo/shared/widgets/buttons/app_primary_button.dart';
 import 'package:gps_cielo/shared/widgets/inputs/app_phone_input_field.dart';
 
-class EditProfileScreen extends GetView<ProfileController> {
+class EditProfileScreen extends StatefulWidget {
   const EditProfileScreen({super.key});
+
+  @override
+  State<EditProfileScreen> createState() => _EditProfileScreenState();
+}
+
+class _EditProfileScreenState extends State<EditProfileScreen> {
+  ProfileController get controller => Get.find<ProfileController>();
+
+  // Kept for the life of the screen: the page redraws whenever the keyboard
+  // opens or closes, and new controllers there would wipe what was typed.
+  late final TextEditingController nameController;
+  late final TextEditingController churchController;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = controller.user.value;
+    nameController = TextEditingController(text: user?.fullName ?? '');
+    churchController = TextEditingController(
+      text: user?.churchAffiliation ?? '',
+    );
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    churchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final topInset = AppSystemInsets.top(context);
     final user = controller.user.value;
-
-    final nameController = TextEditingController(text: user?.fullName ?? '');
     final email = user?.email.trim() ?? '';
-    final churchController = TextEditingController(
-      text: user?.churchAffiliation ?? '',
-    );
 
     return Scaffold(
       backgroundColor: AppColors.surface,
