@@ -116,9 +116,9 @@ workflows:
       cocoapods: default
       ios_signing:
         provisioning_profiles:
-          - gps_cielo_appstore_push
+          - jishep
         certificates:
-          - gps_cielo_distribution
+          - jishepapp
       vars:
         BUNDLE_ID: org.gaccchurch.gpsceilo
         TEAM_ID: T83PP9TMXS
@@ -163,7 +163,7 @@ workflows:
           done
           xcode-project use-profiles
           if ! grep -q "<string>app-store" /Users/builder/export_options.plist; then
-            echo "Export options are not App Store. Check certificate gps_cielo_distribution and profile gps_cielo_appstore_push."
+            echo "Export options are not App Store. Check certificate jishepapp and profile jishep."
             cat /Users/builder/export_options.plist
             exit 1
           fi
