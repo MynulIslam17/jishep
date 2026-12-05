@@ -70,3 +70,4 @@ android/app/google-services1.json
 functions/.env.*.before-*
 tool/emulator/test_user.json
 tool/seed_households/backups/
+config.bat
