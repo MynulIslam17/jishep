@@ -8,102 +8,134 @@
 <meta property="og:title" content="GPS Para El Cielo · Pray for your neighbors">
 <meta property="og:description" content="GPS Para El Cielo helps believers pray for the households around them, record visits and invitations, and follow up with their neighbors.">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#1B2A4A">
-<link rel="icon" href="/logo.svg" type="image/svg+xml">
-<style>
-:root { --bg: #f8fafc; --surface: #ffffff; --text: #1e293b; --muted: #64748b;
-  --navy: #1b2a4a; --gold: #a58133; --line: #e2e8f0; --link: #1b2a4a; }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0f172a; --surface: #1e293b; --text: #e2e8f0; --muted: #94a3b8;
-    --navy: #e2e8f0; --gold: #e2bc68; --line: #334155; --link: #93c5fd; }
-}
-* { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-a { color: var(--link); overflow-wrap: anywhere; }
-header { background: #1b2a4a; color: #fff; }
-.bar { max-width: 960px; margin: 0 auto; padding: 12px 16px; display: flex;
-  flex-wrap: wrap; align-items: center; gap: 8px 20px; }
-.brand { color: #fff; text-decoration: none; font-weight: 700; letter-spacing: .3px;
-  display: flex; align-items: center; gap: 8px; }
-.brand img { width: 30px; height: 32px; padding: 3px 4px; background: #fff; border-radius: 8px; }
-.brand span { color: #e2bc68; }
-nav { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 15px; }
-nav a { color: #cbd5e1; text-decoration: none; padding: 4px 0; }
-nav a:hover, nav a[aria-current="page"] { color: #fff; border-bottom: 2px solid #e2bc68; }
-main { max-width: 960px; margin: 0 auto; padding: 32px 16px 56px; }
-.doc { max-width: 760px; }
-h1 { color: var(--navy); font-size: 30px; line-height: 1.25; margin: 0 0 8px; }
-h2 { color: var(--navy); font-size: 21px; margin: 36px 0 10px; }
-.doc h2 { font-size: 19px; padding-top: 16px; border-top: 1px solid var(--line); }
-h3 { color: var(--navy); font-size: 17px; margin: 8px 0 4px; }
-.meta { color: var(--muted); margin-top: 0; }
-.lead { font-size: 18px; color: var(--muted); max-width: 680px; }
-.hero { text-align: center; padding: 16px 0 8px; }
-.hero h1 { font-size: 34px; margin-top: 12px; }
-.hero .lead { margin: 8px auto 0; }
-.tagline { color: var(--gold); font-weight: 600; margin: 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
-.card, .contact, details { background: var(--surface); border: 1px solid var(--line);
-  border-radius: 14px; padding: 16px 18px; }
-.card p { margin: 0; color: var(--muted); }
-.icon { font-size: 26px; }
-.steps li, li { margin: 6px 0; }
-.contact h2 { margin-top: 0; }
-.faq { display: grid; gap: 10px; }
-details summary { cursor: pointer; font-weight: 600; color: var(--navy); }
-details p { margin: 8px 0 0; }
-footer { border-top: 1px solid var(--line); color: var(--muted); font-size: 14px; }
-footer .bar { display: block; padding: 20px 16px 32px; }
-footer nav a { color: var(--muted); }
-footer nav a:hover { color: var(--text); border: 0; }
-footer p { margin: 8px 0 0; }
-</style>
+<meta name="theme-color" content="#0B1328">
+<link rel="icon" href="/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:image" content="https://gps-para-el-cielo.web.app/app-logo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/site.css">
+<script src="/site.js" defer></script>
 </head>
 <body>
-<header><div class="bar">
-<a class="brand" href="/"><img src="/logo.svg" alt="">GPS <span>Para El</span> Cielo</a>
-<nav aria-label="Main"><a href="/" aria-current="page">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/delete-account">Delete account</a></nav>
+<div class="progress" aria-hidden="true"></div>
+<header class="site-header"><div class="wrap">
+<a class="brand" href="/"><img src="/app-logo-128.webp" alt="" width="40" height="40">GPS <span>Para El</span> Cielo</a>
+<button class="menu-btn" aria-label="Menu" aria-expanded="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<nav class="nav" aria-label="Main"><a href="/" aria-current="page">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/delete-account">Delete account</a></nav>
 </div></header>
-<main>
-<section class="hero">
-  <img src="/logo.svg" alt="" width="72" height="85">
-  <h1>GPS Para El Cielo</h1>
-  <p class="tagline">Conectando hogares, alcanzando vidas.</p>
-  <p class="lead">A free app that helps believers pray for every household in
-  their neighborhood by name, visit and invite their neighbors, and follow up
-  so no one is forgotten.</p>
+
+<section class="hero sky">
+  <div class="stars" data-speed="0.25"></div>
+  <div class="wrap">
+    <div>
+      <img class="hero-logo reveal zoom" src="/app-logo.webp" alt="GPS Para El Cielo app icon" width="132" height="132">
+      <span class="eyebrow reveal" style="--rd:.05s">Conectando hogares, alcanzando vidas.</span>
+      <h1 class="reveal" style="--rd:.1s">Pray for every home <span class="grad">on your street.</span></h1>
+      <p class="lead reveal" style="--rd:.2s">A free app that helps believers pray for every household in
+      their neighborhood by name, visit and invite their neighbors, and follow up
+      so no one is forgotten.</p>
+      <div class="cta reveal" style="--rd:.3s">
+        <a class="btn btn-gold" href="#features">Discover the app
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+        <a class="btn btn-ghost" href="#how">How it works</a>
+      </div>
+    </div>
+
+    <div class="phone-stage reveal zoom" style="--rd:.25s" aria-hidden="true">
+      <div class="halo"></div>
+      <div class="phone">
+        <div class="screen">
+          <div class="notch"></div>
+          <div class="map">
+            <div class="block" style="left:6%;top:8%;width:36%;height:18%"></div>
+            <div class="block" style="left:58%;top:8%;width:36%;height:18%"></div>
+            <div class="block" style="left:6%;top:39%;width:36%;height:25%"></div>
+            <div class="block" style="left:58%;top:39%;width:36%;height:25%"></div>
+            <div class="pin done" style="left:20%;top:17%;--delay:.5s"></div>
+            <div class="pin done" style="left:34%;top:20%;--delay:.65s"></div>
+            <div class="pin" style="left:68%;top:15%;--delay:.8s"></div>
+            <div class="pin done" style="left:82%;top:21%;--delay:.95s"></div>
+            <div class="pin" style="left:22%;top:46%;--delay:1.1s"></div>
+            <div class="pin done" style="left:30%;top:58%;--delay:1.25s"></div>
+            <div class="pin done" style="left:72%;top:45%;--delay:1.4s"></div>
+            <div class="pin" style="left:84%;top:57%;--delay:1.55s"></div>
+            <div class="me"></div>
+          </div>
+          <div class="sheet"><b>Today's prayers</b><div class="bar-track"><div class="bar-fill"></div></div><small>7 of 10 homes prayed for</small></div>
+        </div>
+      </div>
+      <div class="chip chip-1"><span class="dot"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span>Prayed for<small>The family next door</small></span></div>
+      <div class="chip chip-2"><span class="dot"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span>Follow-up<small>Saturday</small></span></div>
+    </div>
+  </div>
+  <a class="scroll-hint" href="#features" aria-label="Scroll down"></a>
 </section>
 
-<h2>What you can do</h2>
-<div class="grid">
-<div class="card"><div class="icon" aria-hidden="true">&#x1F3E0;</div><h3>Your neighborhood</h3><p>Save your home address and see the households nearest to you, on a list and on a map.</p></div>
-<div class="card"><div class="icon" aria-hidden="true">&#x1F64F;</div><h3>Pray by name</h3><p>Pray for each family on your street and mark them as prayed for.</p></div>
-<div class="card"><div class="icon" aria-hidden="true">&#x1F3AF;</div><h3>Daily goals and rounds</h3><p>Set a daily prayer goal and follow your progress until every neighbor has been prayed for, then start a new round.</p></div>
-<div class="card"><div class="icon" aria-hidden="true">&#x1F6AA;</div><h3>Visits and invitations</h3><p>Record the homes you have visited or invited to church.</p></div>
-<div class="card"><div class="icon" aria-hidden="true">&#x1F4C5;</div><h3>Follow-ups and notes</h3><p>Schedule follow-up dates and keep private notes that only you can see.</p></div>
-<div class="card"><div class="icon" aria-hidden="true">&#x1F514;</div><h3>Notifications</h3><p>Receive reminders and ministry news, kept in an in-app inbox.</p></div>
-</div>
+<main>
+<section class="block-sec" id="features">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">What you can do</span>
+      <h2>Everything you need to love your neighbors</h2>
+      <p>Simple tools for praying, visiting and following up with the people who live around you.</p>
+    </div>
+    <div class="features" data-stagger>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg></div><h3>Your neighborhood</h3><p>Save your home address and see the households nearest to you, on a list and on a map.</p></div>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.5-9A5.5 5.5 0 0 1 12 6a5.5 5.5 0 0 1 9.5 6C19 16.5 12 21 12 21z"/></svg></div><h3>Pray by name</h3><p>Pray for each family on your street and mark them as prayed for.</p></div>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></div><h3>Daily goals and rounds</h3><p>Set a daily prayer goal and follow your progress until every neighbor has been prayed for, then start a new round.</p></div>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17"/><path d="M3 21h18"/><circle cx="14.5" cy="12" r=".8" fill="currentColor"/></svg></div><h3>Visits and invitations</h3><p>Record the homes you have visited or invited to church.</p></div>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></div><h3>Follow-ups and notes</h3><p>Schedule follow-up dates and keep private notes that only you can see.</p></div>
+      <div class="feature"><div class="ficon"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 20a2 2 0 0 0 4 0"/></svg></div><h3>Notifications</h3><p>Receive reminders and ministry news, kept in an in-app inbox.</p></div>
+    </div>
+  </div>
+</section>
 
-<h2>Getting started</h2>
-<ol class="steps">
-  <li>Create an account with your email, Google or Apple.</li>
-  <li>Enter your home address, or use your current location.</li>
-  <li>Choose your daily prayer goal and start praying for the homes around
-  you.</li>
-</ol>
+<section class="block-sec steps-sec" id="how">
+  <div class="wrap">
+    <div class="sec-head reveal">
+      <span class="kicker">Getting started</span>
+      <h2>Start praying in three steps</h2>
+    </div>
+    <div class="steps-box"><span class="line" aria-hidden="true"></span>
+    <ol class="steps">
+      <li class="reveal from-left"><span class="num">1</span><div><h3>Create your account</h3><p>Create an account with your email, Google or Apple.</p></div></li>
+      <li class="reveal from-left"><span class="num">2</span><div><h3>Set your home</h3><p>Enter your home address, or use your current location.</p></div></li>
+      <li class="reveal from-left"><span class="num">3</span><div><h3>Pray for your neighbors</h3><p>Choose your daily prayer goal and start praying for the homes around you.</p></div></li>
+    </ol></div>
+  </div>
+</section>
 
-<h2>About us</h2>
-<p>GPS Para El Cielo is provided by Global Alliance of Christian Churches, Inc. (<a href="https://gaccchurch.org">gaccchurch.org</a>).</p>
+<section class="quote sky">
+  <div class="stars" data-speed="0.12"></div>
+  <div class="wrap">
+    <blockquote class="reveal zoom">&ldquo;Love your neighbor as yourself.&rdquo;<cite>Mark 12:31</cite></blockquote>
+  </div>
+</section>
 
-<h2>Help and contact</h2>
-<p>Questions or problems? Visit <a href="/support">Support</a> or email
-<a href="mailto:office@gaccchurch.org">office@gaccchurch.org</a>.</p>
+<section class="block-sec" id="about">
+  <div class="wrap split">
+    <div class="panel reveal from-left">
+      <span class="kicker">About us</span>
+      <h3>Global Alliance of Christian Churches</h3>
+      <p>GPS Para El Cielo is provided by Global Alliance of Christian Churches, Inc.</p>
+      <a class="btn btn-ghost" href="https://gaccchurch.org">Visit gaccchurch.org</a>
+    </div>
+    <div class="panel dark reveal from-right">
+      <span class="kicker">Help and contact</span>
+      <h3>Questions or problems?</h3>
+      <p>Visit Support or email <a href="mailto:office@gaccchurch.org" style="color:var(--gold-2)">office@gaccchurch.org</a>.</p>
+      <a class="btn btn-gold" href="/support">Go to Support</a>
+    </div>
+  </div>
+</section>
 </main>
-<footer><div class="bar">
-<nav aria-label="Footer"><a href="/" aria-current="page">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/delete-account">Delete account</a></nav>
-<p><strong>GPS Para El Cielo</strong> · Developed by Mynul Islam</p>
-<p>&copy; 2026 Global Alliance of Christian Churches, Inc. · <a href="mailto:office@gaccchurch.org">office@gaccchurch.org</a></p>
+
+<footer class="site-footer"><div class="wrap">
+<div><a class="brand" href="/"><img src="/app-logo-128.webp" alt="" width="40" height="40">GPS <span>Para El</span> Cielo</a><p>Conectando hogares, alcanzando vidas. Developed by Mynul Islam.</p></div>
+<nav aria-label="Footer"><a href="/">Home</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/delete-account">Delete account</a></nav>
+<div class="legal"><span>&copy; 2026 Global Alliance of Christian Churches, Inc.</span><a href="mailto:office@gaccchurch.org">office@gaccchurch.org</a></div>
 </div></footer>
 </body>
 </html>
